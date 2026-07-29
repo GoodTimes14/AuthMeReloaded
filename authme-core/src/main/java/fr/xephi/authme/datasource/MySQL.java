@@ -299,6 +299,8 @@ public class MySQL extends AbstractSqlDataSource implements SqlConnectionSource 
                 st.executeUpdate("ALTER TABLE " + tableName
                     + " ADD COLUMN " + col.PREMIUM_UUID + " VARCHAR(36)");
             }
+
+            PendingPremiumTable.create(st, tableName);
         }
         logger.info("MySQL setup finished");
     }
@@ -412,6 +414,46 @@ public class MySQL extends AbstractSqlDataSource implements SqlConnectionSource 
             }
         } catch (SQLException ex) {
             logSqlException(ex);
+        }
+    }
+
+    @Override
+    public boolean savePendingPremium(String name, UUID mojangUuid, long expiresAt) {
+        try (Connection con = getConnection()) {
+            return PendingPremiumTable.save(con, tableName, name, mojangUuid, expiresAt);
+        } catch (SQLException ex) {
+            logSqlException(ex);
+            return false;
+        }
+    }
+
+    @Override
+    public UUID getPendingPremiumUuid(String name, long now) {
+        try (Connection con = getConnection()) {
+            return PendingPremiumTable.get(con, tableName, name, now);
+        } catch (SQLException ex) {
+            logSqlException(ex);
+            return null;
+        }
+    }
+
+    @Override
+    public UUID removePendingPremium(String name, long now) {
+        try (Connection con = getConnection()) {
+            return PendingPremiumTable.remove(con, tableName, name, now);
+        } catch (SQLException ex) {
+            logSqlException(ex);
+            return null;
+        }
+    }
+
+    @Override
+    public Collection<String> removeExpiredPendingPremium(long now) {
+        try (Connection con = getConnection()) {
+            return PendingPremiumTable.removeExpired(con, tableName, now);
+        } catch (SQLException ex) {
+            logSqlException(ex);
+            return List.of();
         }
     }
 

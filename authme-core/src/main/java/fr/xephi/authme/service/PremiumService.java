@@ -48,7 +48,7 @@ public class PremiumService implements HasCleanup {
     private MojangApiService mojangApiService;
 
     @Inject
-    private PendingPremiumCache pendingPremiumCache;
+    private PendingPremiumStore pendingPremiumStore;
 
     PremiumService() {
     }
@@ -94,8 +94,13 @@ public class PremiumService implements HasCleanup {
                     messages.send(player, MessageKey.PREMIUM_ACCOUNT_NOT_FOUND);
                     return;
                 }
-                Collection<String> evicted = pendingPremiumCache.addPending(playerName, mojangUuid.get());
+                Collection<String> evicted = pendingPremiumStore.evictExpired();
                 evicted.forEach(bungeeSender::sendPremiumUnset);
+                if (!pendingPremiumStore.addPending(playerName, mojangUuid.get())) {
+                    logger.warning("Failed to save pending premium verification for player " + playerName);
+                    messages.send(player, MessageKey.PREMIUM_ERROR);
+                    return;
+                }
                 bungeeSender.sendPremiumPendingSet(playerName);
                 String kickMsg = messages.retrieveSingle(player, MessageKey.PREMIUM_PENDING_KICK);
                 bukkitService.scheduleSyncTaskFromOptionallyAsyncTask(player,
@@ -198,8 +203,13 @@ public class PremiumService implements HasCleanup {
                     messages.send(sender, MessageKey.PREMIUM_ERROR);
                 }
             } else {
-                Collection<String> evicted = pendingPremiumCache.addPending(playerName, mojangUuid.get());
+                Collection<String> evicted = pendingPremiumStore.evictExpired();
                 evicted.forEach(bungeeSender::sendPremiumUnset);
+                if (!pendingPremiumStore.addPending(playerName, mojangUuid.get())) {
+                    logger.warning("Failed to save pending premium verification for player " + playerName);
+                    messages.send(sender, MessageKey.PREMIUM_ERROR);
+                    return;
+                }
                 bungeeSender.sendPremiumPendingSet(playerName);
                 messages.send(sender, MessageKey.PREMIUM_ADMIN_PENDING, playerName);
                 if (onlinePlayer != null) {
@@ -262,7 +272,7 @@ public class PremiumService implements HasCleanup {
 
     @Override
     public void performCleanup() {
-        Collection<String> evicted = pendingPremiumCache.evictExpired();
+        Collection<String> evicted = pendingPremiumStore.evictExpired();
         evicted.forEach(bungeeSender::sendPremiumUnset);
     }
 

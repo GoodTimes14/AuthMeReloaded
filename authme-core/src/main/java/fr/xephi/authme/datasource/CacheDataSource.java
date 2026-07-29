@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -197,6 +198,26 @@ public class CacheDataSource implements DataSource, SqlConnectionSource {
     @Override
     public List<String> getPremiumUsernames() {
         return source.getPremiumUsernames();
+    }
+
+    @Override
+    public boolean savePendingPremium(String name, UUID mojangUuid, long expiresAt) {
+        return source.savePendingPremium(name, mojangUuid, expiresAt);
+    }
+
+    @Override
+    public UUID getPendingPremiumUuid(String name, long now) {
+        return source.getPendingPremiumUuid(name, now);
+    }
+
+    @Override
+    public UUID removePendingPremium(String name, long now) {
+        return source.removePendingPremium(name, now);
+    }
+
+    @Override
+    public Collection<String> removeExpiredPendingPremium(long now) {
+        return source.removeExpiredPendingPremium(now);
     }
 
     @Override

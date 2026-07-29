@@ -23,7 +23,7 @@ import fr.xephi.authme.service.BukkitService;
 import fr.xephi.authme.service.CommonService;
 import fr.xephi.authme.service.DialogStateService;
 import fr.xephi.authme.service.DialogWindowService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PreJoinDialogService;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import fr.xephi.authme.service.PremiumService;
@@ -124,7 +124,7 @@ public class AsynchronousJoin implements AsynchronousProcess {
     private PremiumLoginVerifier premiumLoginVerifier;
 
     @Inject
-    private PendingPremiumCache pendingPremiumCache;
+    private PendingPremiumStore pendingPremiumStore;
 
     @Inject
     private PremiumService premiumService;
@@ -441,7 +441,7 @@ public class AsynchronousJoin implements AsynchronousProcess {
             UUID playerId = player.getUniqueId();
             if (playerId.version() == 4) {
                 // Proxy path: atomic gate prevents double-finalization with concurrent validate().
-                UUID pendingUuid = pendingPremiumCache.removePending(name);
+                UUID pendingUuid = pendingPremiumStore.removePending(name);
                 if (pendingUuid == null) {
                     return false;
                 }
@@ -466,7 +466,7 @@ public class AsynchronousJoin implements AsynchronousProcess {
                 }
                 // removePending is the atomic one-shot gate shared with ProxyLoginRequestValidator:
                 // if a concurrent perform.login already consumed it, stay silent and let that path win.
-                UUID pendingUuid = pendingPremiumCache.removePending(name);
+                UUID pendingUuid = pendingPremiumStore.removePending(name);
                 if (pendingUuid == null) {
                     logger.debug("canBypassWithPremium[v3/proxy]: pending entry for " + name
                         + " already consumed (concurrent perform.login); deferring");
@@ -485,13 +485,13 @@ public class AsynchronousJoin implements AsynchronousProcess {
                 return false;
             } else {
                 // No proxy: require cryptographic session verification via PacketEvents.
-                UUID pendingUuid = pendingPremiumCache.getPendingUuid(name);
+                UUID pendingUuid = pendingPremiumStore.getPendingUuid(name);
                 if (pendingUuid == null) {
                     return false;
                 }
                 UUID verified = premiumLoginVerifier.getVerifiedUuid(name);
                 UUID confirmedUuid = (verified != null && verified.equals(pendingUuid)) ? verified : null;
-                pendingPremiumCache.removePending(name);
+                pendingPremiumStore.removePending(name);
                 if (confirmedUuid != null) {
                     premiumService.finalizePendingPremium(player, confirmedUuid);
                     return true;

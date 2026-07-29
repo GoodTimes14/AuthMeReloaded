@@ -5,7 +5,7 @@ import fr.xephi.authme.data.auth.PlayerCache;
 import fr.xephi.authme.datasource.DataSource;
 import fr.xephi.authme.platform.PacketInterceptionAdapter;
 import fr.xephi.authme.service.BukkitService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import org.bukkit.entity.Player;
 
@@ -60,10 +60,10 @@ public final class PacketEventsListenerRegistry implements PacketInterceptionAda
 
     @Override
     public void registerPremiumVerification(DataSource dataSource, PremiumLoginVerifier verifier,
-                                            PendingPremiumCache pendingPremiumCache, BukkitService bukkitService) {
+                                            PendingPremiumStore pendingPremiumStore, BukkitService bukkitService) {
         if (premiumVerificationPacketListener == null) {
             premiumVerificationPacketListener =
-                new PremiumVerificationPacketListener(dataSource, verifier, pendingPremiumCache, bukkitService);
+                new PremiumVerificationPacketListener(dataSource, verifier, pendingPremiumStore, bukkitService);
         }
         PacketEvents.getAPI().getEventManager().registerListener(premiumVerificationPacketListener);
     }

@@ -62,6 +62,7 @@ class PostgreSqlIntegrationTest extends AbstractDataSourceIntegrationTest {
         Connection connection = ds.getConnection();
 
         try (Statement st = connection.createStatement()) {
+            st.execute("DROP TABLE IF EXISTS authme_pending_premium");
             st.execute("DROP TABLE IF EXISTS authme");
             st.execute(sqlInitialize);
         }

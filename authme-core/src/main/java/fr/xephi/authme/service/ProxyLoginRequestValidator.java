@@ -32,7 +32,7 @@ public class ProxyLoginRequestValidator {
     private PlayerCache playerCache;
 
     @Inject
-    private PendingPremiumCache pendingPremiumCache;
+    private PendingPremiumStore pendingPremiumStore;
 
     @Inject
     private PremiumService premiumService;
@@ -78,7 +78,7 @@ public class ProxyLoginRequestValidator {
             return false;
         }
 
-        UUID pendingPremiumUuid = pendingPremiumCache.removePending(playerName);
+        UUID pendingPremiumUuid = pendingPremiumStore.removePending(playerName);
         if (pendingPremiumUuid == null) {
             logger.debug("No pending premium entry for " + playerName
                 + " — possibly already processed by canBypassWithPremium");

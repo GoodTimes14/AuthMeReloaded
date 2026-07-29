@@ -27,6 +27,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -161,6 +162,7 @@ public abstract class AbstractResourceClosingTest {
             .put(int.class, 3)
             .put(long.class, 102L)
             .put(boolean.class, true)
+            .put(UUID.class, UUID.randomUUID())
             .put(PlayerAuth.class, PlayerAuth.builder().name("test").realName("test").password(hash).build())
             .put(HashedPassword.class, hash)
             .build();

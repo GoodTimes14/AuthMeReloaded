@@ -8,9 +8,11 @@ import fr.xephi.authme.security.crypts.HashedPassword;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static fr.xephi.authme.AuthMeMatchers.equalToHash;
@@ -37,6 +39,48 @@ public abstract class AbstractDataSourceIntegrationTest {
     }
 
     protected abstract DataSource getDataSource(String saltColumn);
+
+    @Test
+    void shouldShareAndAtomicallyConsumePendingPremiumEnrollment() {
+        // given - two data source instances represent two backend servers using the same database
+        DataSource requestingServer = getDataSource();
+        DataSource reconnectServer = getDataSource();
+        UUID mojangUuid = UUID.randomUUID();
+        long now = 10_000L;
+
+        // when
+        boolean saved = requestingServer.savePendingPremium("Bobby", mojangUuid, now + 1_000L);
+
+        // then
+        assertThat(saved, equalTo(true));
+        assertThat(reconnectServer.getPendingPremiumUuid("bObBy", now), equalTo(mojangUuid));
+        assertThat(reconnectServer.removePendingPremium("BOBBY", now), equalTo(mojangUuid));
+        assertThat(requestingServer.removePendingPremium("bobby", now), nullValue());
+    }
+
+    @Test
+    void shouldReplaceAndExpirePendingPremiumEnrollments() {
+        // given
+        DataSource dataSource = getDataSource();
+        UUID oldUuid = UUID.randomUUID();
+        UUID replacementUuid = UUID.randomUUID();
+        UUID expiredUuid = UUID.randomUUID();
+        UUID validUuid = UUID.randomUUID();
+        long now = 10_000L;
+        dataSource.savePendingPremium("Bobby", oldUuid, now + 1L);
+        dataSource.savePendingPremium("BOBBY", replacementUuid, now + 1L);
+        dataSource.savePendingPremium("Expired", expiredUuid, now - 1L);
+        dataSource.savePendingPremium("User", validUuid, now + 1L);
+
+        // when
+        Collection<String> expiredNames = dataSource.removeExpiredPendingPremium(now);
+
+        // then
+        assertThat(expiredNames, contains("expired"));
+        assertThat(dataSource.getPendingPremiumUuid("bobby", now), equalTo(replacementUuid));
+        assertThat(dataSource.getPendingPremiumUuid("expired", now), nullValue());
+        assertThat(dataSource.getPendingPremiumUuid("user", now), equalTo(validUuid));
+    }
 
     @Test
     void shouldReturnIfAuthIsAvailableOrNot() {

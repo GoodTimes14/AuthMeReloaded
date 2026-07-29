@@ -162,6 +162,9 @@ If either check fails, the premium auto-login request is rejected.
 - When the proxy plugin starts, the backend sends the full list of enrolled premium usernames.
 - When a player runs `/premium` or `/authme premium <player>`, the backend notifies the proxy
   immediately so the cache stays up to date.
+- Pending enrollments are stored in `<DataSource.mySQLTablename>_pending_premium`. Backend servers
+  that share the configured SQL database can therefore complete a verification requested in a
+  different lobby.
 
 > **Security:** `Hooks.bungeecord: true` enables proxy-backed login handling, so backend ports
 > must only be reachable by the proxy. Do not expose backend servers directly to players.

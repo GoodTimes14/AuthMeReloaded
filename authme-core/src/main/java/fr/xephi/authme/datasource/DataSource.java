@@ -8,6 +8,7 @@ import fr.xephi.authme.security.crypts.HashedPassword;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Interface for manipulating {@link PlayerAuth} objects from a data source.
@@ -277,6 +278,42 @@ public interface DataSource extends Reloadable {
      * @return list of premium player names (lowercase)
      */
     List<String> getPremiumUsernames();
+
+    /**
+     * Saves or replaces a pending premium enrollment.
+     *
+     * @param name the player name
+     * @param mojangUuid the Mojang UUID to verify
+     * @param expiresAt the expiration time in epoch milliseconds
+     * @return true upon success, false upon failure
+     */
+    boolean savePendingPremium(String name, UUID mojangUuid, long expiresAt);
+
+    /**
+     * Returns the UUID for a non-expired pending premium enrollment.
+     *
+     * @param name the player name
+     * @param now the current time in epoch milliseconds
+     * @return the pending Mojang UUID, or null if no valid enrollment exists
+     */
+    UUID getPendingPremiumUuid(String name, long now);
+
+    /**
+     * Atomically consumes a pending premium enrollment.
+     *
+     * @param name the player name
+     * @param now the current time in epoch milliseconds
+     * @return the pending Mojang UUID, or null if no valid enrollment was consumed
+     */
+    UUID removePendingPremium(String name, long now);
+
+    /**
+     * Removes expired pending premium enrollments.
+     *
+     * @param now the current time in epoch milliseconds
+     * @return the names whose expired enrollments were removed
+     */
+    Collection<String> removeExpiredPendingPremium(long now);
 
     /**
      * Reload the data source.

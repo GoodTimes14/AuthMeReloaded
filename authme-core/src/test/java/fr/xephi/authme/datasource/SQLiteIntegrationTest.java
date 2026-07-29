@@ -84,6 +84,7 @@ class SQLiteIntegrationTest extends AbstractDataSourceIntegrationTest {
         Statement st = con.createStatement();
         // table is absent
         st.execute("DROP TABLE authme");
+        st.execute("DROP TABLE authme_pending_premium");
         SQLite sqLite = new SQLite(settings, null, con);
 
         // when
@@ -93,6 +94,7 @@ class SQLiteIntegrationTest extends AbstractDataSourceIntegrationTest {
         // Save some player to verify database is operational
         sqLite.saveAuth(PlayerAuth.builder().name("Name").build());
         assertThat(sqLite.getAllAuths(), hasSize(1));
+        assertThat(sqLite.savePendingPremium("Name", UUID.randomUUID(), 1_000L), equalTo(true));
     }
 
     @Test
@@ -101,6 +103,7 @@ class SQLiteIntegrationTest extends AbstractDataSourceIntegrationTest {
         Statement st = con.createStatement();
         // drop table and create one with only some of the columns: SQLite doesn't support ALTER TABLE t DROP COLUMN c
         st.execute("DROP TABLE authme");
+        st.execute("DROP TABLE authme_pending_premium");
         st.execute("CREATE TABLE authme ("
             + "id bigint, "
             + "username varchar(255) unique, "

@@ -36,7 +36,7 @@ class ProxyLoginRequestValidatorTest {
     private fr.xephi.authme.data.auth.PlayerCache playerCache;
 
     @Mock
-    private PendingPremiumCache pendingPremiumCache;
+    private PendingPremiumStore pendingPremiumStore;
 
     @Mock
     private PremiumService premiumService;
@@ -79,7 +79,7 @@ class ProxyLoginRequestValidatorTest {
         PlayerAuth auth = PlayerAuth.builder().name("bobby").build();
         given(player.getName()).willReturn("Bobby");
         given(playerCache.getAuth("Bobby")).willReturn(auth);
-        given(pendingPremiumCache.removePending("Bobby")).willReturn(pendingUuid);
+        given(pendingPremiumStore.removePending("Bobby")).willReturn(pendingUuid);
 
         assertTrue(validator.validate(player, pendingUuid));
         verify(premiumService).finalizePendingPremium(player, pendingUuid);
@@ -93,7 +93,7 @@ class ProxyLoginRequestValidatorTest {
         PlayerAuth auth = PlayerAuth.builder().name("bobby").build();
         given(player.getName()).willReturn("Bobby");
         given(playerCache.getAuth("Bobby")).willReturn(auth);
-        given(pendingPremiumCache.removePending("Bobby")).willReturn(null);
+        given(pendingPremiumStore.removePending("Bobby")).willReturn(null);
 
         assertFalse(validator.validate(player, forwardedUuid));
         verify(bungeeSender, never()).sendPremiumUnset("Bobby");
@@ -108,7 +108,7 @@ class ProxyLoginRequestValidatorTest {
         PlayerAuth auth = PlayerAuth.builder().name("bobby").build();
         given(player.getName()).willReturn("Bobby");
         given(playerCache.getAuth("Bobby")).willReturn(auth);
-        given(pendingPremiumCache.removePending("Bobby")).willReturn(pendingUuid);
+        given(pendingPremiumStore.removePending("Bobby")).willReturn(pendingUuid);
 
         assertFalse(validator.validate(player, forwardedUuid));
         verify(bungeeSender).sendPremiumUnset("Bobby");

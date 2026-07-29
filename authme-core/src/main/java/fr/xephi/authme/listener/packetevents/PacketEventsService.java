@@ -8,7 +8,7 @@ import fr.xephi.authme.initialization.SettingsDependent;
 import fr.xephi.authme.output.ConsoleLoggerFactory;
 import fr.xephi.authme.platform.PacketInterceptionAdapter;
 import fr.xephi.authme.service.BukkitService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import fr.xephi.authme.settings.Settings;
 import fr.xephi.authme.settings.properties.HooksSettings;
@@ -37,18 +37,18 @@ public class PacketEventsService implements SettingsDependent {
     private final DataSource dataSource;
     private final PacketInterceptionAdapter packetInterceptionAdapter;
     private final PremiumLoginVerifier premiumLoginVerifier;
-    private final PendingPremiumCache pendingPremiumCache;
+    private final PendingPremiumStore pendingPremiumStore;
 
     @Inject
     PacketEventsService(Settings settings, BukkitService bukkitService, PlayerCache playerCache,
                         DataSource dataSource, PacketInterceptionAdapter packetInterceptionAdapter,
-                        PremiumLoginVerifier premiumLoginVerifier, PendingPremiumCache pendingPremiumCache) {
+                        PremiumLoginVerifier premiumLoginVerifier, PendingPremiumStore pendingPremiumStore) {
         this.bukkitService = bukkitService;
         this.playerCache = playerCache;
         this.dataSource = dataSource;
         this.packetInterceptionAdapter = packetInterceptionAdapter;
         this.premiumLoginVerifier = premiumLoginVerifier;
-        this.pendingPremiumCache = pendingPremiumCache;
+        this.pendingPremiumStore = pendingPremiumStore;
         reload(settings);
     }
 
@@ -106,7 +106,7 @@ public class PacketEventsService implements SettingsDependent {
         if (needsPremiumPacketVerification) {
             if (!premiumVerificationRegistered) {
                 packetInterceptionAdapter.registerPremiumVerification(dataSource, premiumLoginVerifier,
-                    pendingPremiumCache, bukkitService);
+                    pendingPremiumStore, bukkitService);
                 premiumVerificationRegistered = true;
             }
         } else if (premiumVerificationRegistered) {

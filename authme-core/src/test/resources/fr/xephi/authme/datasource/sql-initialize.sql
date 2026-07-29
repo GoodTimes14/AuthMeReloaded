@@ -24,6 +24,12 @@ CREATE TABLE authme (
     playerUUID VARCHAR(36)
 );
 
+CREATE TABLE authme_pending_premium (
+    username VARCHAR(255) NOT NULL PRIMARY KEY,
+    mojang_uuid VARCHAR(36) NOT NULL,
+    expires_at BIGINT NOT NULL
+);
+
 INSERT INTO authme (username, password, ip, lastlogin, x, y, z, world, yaw, pitch, email, isLogged, realname, salt, regdate, regip, totp, playerUUID)
 VALUES ('bobby','$SHA$11aa0706173d7272$dbba966','123.45.67.89',1449136800,1.05,2.1,4.2,'world',-0.44,2.77,'your@email.com',0,'Bobby',NULL,1436778723,'127.0.4.22','JBSWY3DPEHPK3PXP','a8674b3e-7c1a-4cfa-8f37-1c6e7d2b9f44');
 INSERT INTO authme (username, password, ip, lastlogin, x, y, z, world, yaw, pitch, email, isLogged, realname, salt, regdate)

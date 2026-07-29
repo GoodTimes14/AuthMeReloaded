@@ -8,7 +8,7 @@ import fr.xephi.authme.datasource.DataSource;
 import fr.xephi.authme.listener.packetevents.PacketEventsListenerRegistry;
 import fr.xephi.authme.service.BukkitService;
 import fr.xephi.authme.service.CancellableTask;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import fr.xephi.authme.util.Utils;
 import org.bukkit.Bukkit;
@@ -138,9 +138,9 @@ public abstract class AbstractSpigotPlatformAdapter implements PlatformAdapter {
 
     @Override
     public void registerPremiumVerification(DataSource dataSource, PremiumLoginVerifier verifier,
-                                            PendingPremiumCache pendingPremiumCache, BukkitService bukkitService) {
+                                            PendingPremiumStore pendingPremiumStore, BukkitService bukkitService) {
         getOrCreatePacketInterceptionAdapter()
-            .registerPremiumVerification(dataSource, verifier, pendingPremiumCache, bukkitService);
+            .registerPremiumVerification(dataSource, verifier, pendingPremiumStore, bukkitService);
     }
 
     @Override

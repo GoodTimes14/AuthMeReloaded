@@ -3,7 +3,7 @@ package fr.xephi.authme.platform;
 import fr.xephi.authme.data.auth.PlayerCache;
 import fr.xephi.authme.datasource.DataSource;
 import fr.xephi.authme.service.BukkitService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -125,7 +125,7 @@ class AbstractSpigotPlatformAdapterTest {
 
         @Override
         public void registerPremiumVerification(DataSource dataSource, PremiumLoginVerifier verifier,
-                                                PendingPremiumCache pendingPremiumCache, BukkitService bukkitService) {
+                                                PendingPremiumStore pendingPremiumStore, BukkitService bukkitService) {
         }
 
         @Override

@@ -13,7 +13,7 @@ import fr.xephi.authme.process.register.AsyncRegister;
 import fr.xephi.authme.service.PreJoinDialogService;
 import fr.xephi.authme.service.BukkitService;
 import fr.xephi.authme.service.CommonService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import fr.xephi.authme.service.PremiumService;
 import fr.xephi.authme.service.DialogStateService;
@@ -101,7 +101,7 @@ public class AsynchronousJoinTest {
     @Mock
     private PremiumLoginVerifier premiumLoginVerifier;
     @Mock
-    private PendingPremiumCache pendingPremiumCache;
+    private PendingPremiumStore pendingPremiumStore;
     @Mock
     private PremiumService premiumService;
     @Mock
@@ -287,7 +287,7 @@ public class AsynchronousJoinTest {
         asynchronousJoin.processJoin(player);
 
         // then
-        verify(pendingPremiumCache, never()).removePending("Bobby");
+        verify(pendingPremiumStore, never()).removePending("Bobby");
         verify(bungeeSender, never()).sendPremiumUnset("Bobby");
         verify(service, never()).send(eq(player), eq(fr.xephi.authme.message.MessageKey.PREMIUM_PENDING_FAIL));
         verify(premiumService, never()).finalizePendingPremium(any(), any());
@@ -313,7 +313,7 @@ public class AsynchronousJoinTest {
         UUID mojangUuid = UUID.randomUUID();
         given(proxySessionManager.getLoginRequest("Bobby"))
             .willReturn(new ProxySessionManager.ProxyLoginRequest("bobby", mojangUuid));
-        given(pendingPremiumCache.removePending("Bobby")).willReturn(mojangUuid);
+        given(pendingPremiumStore.removePending("Bobby")).willReturn(mojangUuid);
 
         // when
         asynchronousJoin.processJoin(player);

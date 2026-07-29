@@ -3,7 +3,7 @@ package fr.xephi.authme.platform;
 import fr.xephi.authme.data.auth.PlayerCache;
 import fr.xephi.authme.datasource.DataSource;
 import fr.xephi.authme.service.BukkitService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import org.bukkit.entity.Player;
 
@@ -25,7 +25,7 @@ public interface PacketInterceptionAdapter {
     void unregisterTabCompleteBlock();
 
     void registerPremiumVerification(DataSource dataSource, PremiumLoginVerifier verifier,
-                                     PendingPremiumCache pendingPremiumCache, BukkitService bukkitService);
+                                     PendingPremiumStore pendingPremiumStore, BukkitService bukkitService);
 
     void unregisterPremiumVerification();
 

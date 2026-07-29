@@ -13,7 +13,7 @@ import fr.xephi.authme.ConsoleLogger;
 import fr.xephi.authme.datasource.DataSource;
 import fr.xephi.authme.output.ConsoleLoggerFactory;
 import fr.xephi.authme.service.BukkitService;
-import fr.xephi.authme.service.PendingPremiumCache;
+import fr.xephi.authme.service.PendingPremiumStore;
 import fr.xephi.authme.service.PremiumLoginVerifier;
 import io.netty.channel.ChannelPipeline;
 
@@ -50,14 +50,14 @@ public class PremiumVerificationPacketListener extends PacketListenerAbstract {
 
     private final DataSource dataSource;
     private final PremiumLoginVerifier loginVerifier;
-    private final PendingPremiumCache pendingPremiumCache;
+    private final PendingPremiumStore pendingPremiumStore;
     private final BukkitService bukkitService;
 
     public PremiumVerificationPacketListener(DataSource dataSource, PremiumLoginVerifier loginVerifier,
-                                             PendingPremiumCache pendingPremiumCache, BukkitService bukkitService) {
+                                             PendingPremiumStore pendingPremiumStore, BukkitService bukkitService) {
         this.dataSource = dataSource;
         this.loginVerifier = loginVerifier;
-        this.pendingPremiumCache = pendingPremiumCache;
+        this.pendingPremiumStore = pendingPremiumStore;
         this.bukkitService = bukkitService;
     }
 
@@ -93,7 +93,7 @@ public class PremiumVerificationPacketListener extends PacketListenerAbstract {
             fr.xephi.authme.data.auth.PlayerAuth auth = dataSource.getAuth(lowerName);
 
             boolean isPremium = auth != null && auth.isPremium();
-            boolean isPending = !isPremium && pendingPremiumCache.isPending(username);
+            boolean isPending = !isPremium && pendingPremiumStore.isPending(username);
 
             if (isPremium || isPending) {
                 byte[] verifyToken = loginVerifier.startVerification(connectionKey, username, playerUUID);
