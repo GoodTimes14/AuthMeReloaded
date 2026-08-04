@@ -24,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.util.Collections;
 import java.util.UUID;
 
 import static fr.xephi.authme.service.BukkitServiceTestHelper.setBukkitServiceToRunTaskAsynchronously;
@@ -81,6 +82,7 @@ class BungeeReceiverTest {
     void setUp() {
         given(plugin.getServer()).willReturn(server);
         given(server.getMessenger()).willReturn(messenger);
+        given(settings.getProperty(HooksSettings.SEND_PREMIUM_NAMES_TO_PROXY)).willReturn(true);
     }
 
     @Test
@@ -106,6 +108,39 @@ class BungeeReceiverTest {
 
         verify(messenger).registerIncomingPluginChannel(plugin, "authme:main", bungeeReceiver);
         verify(messenger).unregisterIncomingPluginChannel(plugin, "authme:main", bungeeReceiver);
+    }
+
+    @Test
+    void shouldSendEmptyPremiumListWhenProxyRequestsStartupSync() {
+        given(settings.getProperty(HooksSettings.BUNGEECORD)).willReturn(true);
+        given(settings.getProperty(HooksSettings.SEND_PREMIUM_NAMES_TO_PROXY)).willReturn(true);
+        setBukkitServiceToRunTaskAsynchronously(bukkitService);
+        setBukkitServiceToScheduleSyncTaskFromOptionallyAsyncTask(bukkitService);
+        Player carrier = mock(Player.class);
+        given(bukkitService.getOnlinePlayers()).willReturn(Collections.singletonList(carrier));
+        given(dataSource.getPremiumUsernames()).willReturn(Collections.emptyList());
+        BungeeReceiver receiver =
+            new BungeeReceiver(plugin, bukkitService, proxySessionManager, management, bungeeSender, dataSource,
+                proxyLoginRequestValidator, settings);
+
+        receiver.onPluginMessageReceived("authme:main", carrier, buildProxyStartedPayload("velocity"));
+
+        verify(bungeeSender).sendPremiumList(carrier, Collections.emptyList());
+    }
+
+    @Test
+    void shouldNotQueryOrSendPremiumListWhenBackendSyncIsDisabled() {
+        given(settings.getProperty(HooksSettings.BUNGEECORD)).willReturn(true);
+        given(settings.getProperty(HooksSettings.SEND_PREMIUM_NAMES_TO_PROXY)).willReturn(false);
+        Player carrier = mock(Player.class);
+        BungeeReceiver receiver =
+            new BungeeReceiver(plugin, bukkitService, proxySessionManager, management, bungeeSender, dataSource,
+                proxyLoginRequestValidator, settings);
+
+        receiver.onPluginMessageReceived("authme:main", carrier, buildProxyStartedPayload("bungee"));
+
+        verify(dataSource, never()).getPremiumUsernames();
+        verify(bungeeSender, never()).sendPremiumList(any(), any());
     }
 
     @Test
@@ -299,6 +334,13 @@ class BungeeReceiverTest {
         out.writeLong(timestamp);
         out.writeUTF(uuid);
         out.writeUTF(hmac);
+        return out.toByteArray();
+    }
+
+    private static byte[] buildProxyStartedPayload(String proxyName) {
+        ByteArrayDataOutput out = ByteStreams.newDataOutput();
+        out.writeUTF(MessageType.PROXY_STARTED.getId());
+        out.writeUTF(proxyName);
         return out.toByteArray();
     }
 }

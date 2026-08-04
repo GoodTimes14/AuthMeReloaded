@@ -502,6 +502,10 @@ public class AsynchronousJoin implements AsynchronousProcess {
             }
         }
 
+        // Refresh the proxy-side cache on every join. This makes premium routing self-healing if
+        // the persisted proxy cache was lost or did not contain this player.
+        bungeeSender.sendPremiumSet(name);
+
         UUID playerId = player.getUniqueId();
         if (playerId.version() == 4) {
             // UUID v4 = Mojang online UUID (online-mode server or proxy forwarding): compare directly.

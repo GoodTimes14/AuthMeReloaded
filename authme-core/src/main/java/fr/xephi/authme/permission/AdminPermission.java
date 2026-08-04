@@ -141,6 +141,11 @@ public enum AdminPermission implements PermissionNode {
     BACKUP("authme.admin.backup"),
 
     /**
+     * Allows generating the proxy premium username cache.
+     */
+    GENERATE_PREMIUM_CACHE("authme.admin.generatepremiumcache"),
+
+    /**
      * Administrator command to enable premium mode for a player.
      */
     SET_PREMIUM("authme.admin.setpremium"),

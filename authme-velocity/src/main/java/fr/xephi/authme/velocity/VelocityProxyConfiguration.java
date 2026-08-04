@@ -26,6 +26,7 @@ final class VelocityProxyConfiguration {
     private final String loginServer;
     private final String sharedSecret;
     private final boolean keepOfflineUuidCompatibility;
+    private final boolean loadPremiumListFromBackend;
 
     VelocityProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
                                boolean serverSwitchRequiresAuth, String serverSwitchKickMessage,
@@ -34,6 +35,19 @@ final class VelocityProxyConfiguration {
                                Set<String> commandWhitelist, boolean chatRequiresAuth,
                                String loginServer, String sharedSecret,
                                boolean keepOfflineUuidCompatibility) {
+        this(authServers, allServersAreAuthServers, serverSwitchRequiresAuth, serverSwitchKickMessage,
+            autoLoginEnabled, sendOnLogoutEnabled, sendOnLogoutTarget, commandsRequireAuth,
+            commandWhitelist, chatRequiresAuth, loginServer, sharedSecret,
+            keepOfflineUuidCompatibility, true);
+    }
+
+    VelocityProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
+                               boolean serverSwitchRequiresAuth, String serverSwitchKickMessage,
+                               boolean autoLoginEnabled, boolean sendOnLogoutEnabled,
+                               String sendOnLogoutTarget, boolean commandsRequireAuth,
+                               Set<String> commandWhitelist, boolean chatRequiresAuth,
+                               String loginServer, String sharedSecret,
+                               boolean keepOfflineUuidCompatibility, boolean loadPremiumListFromBackend) {
         this.authServers = authServers;
         this.allServersAreAuthServers = allServersAreAuthServers;
         this.serverSwitchRequiresAuth = serverSwitchRequiresAuth;
@@ -47,6 +61,7 @@ final class VelocityProxyConfiguration {
         this.loginServer = normalizeServerName(loginServer);
         this.sharedSecret = sharedSecret;
         this.keepOfflineUuidCompatibility = keepOfflineUuidCompatibility;
+        this.loadPremiumListFromBackend = loadPremiumListFromBackend;
     }
 
     static VelocityProxyConfiguration from(SettingsManager settingsManager) {
@@ -63,7 +78,8 @@ final class VelocityProxyConfiguration {
             settingsManager.getProperty(VelocityConfigProperties.CHAT_REQUIRES_AUTH),
             settingsManager.getProperty(VelocityConfigProperties.LOGIN_SERVER),
             settingsManager.getProperty(VelocityConfigProperties.PROXY_SHARED_SECRET),
-            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_KEEP_OFFLINE_UUID_COMPATIBILITY));
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_KEEP_OFFLINE_UUID_COMPATIBILITY),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_LOAD_LIST_FROM_BACKEND));
     }
 
     Set<String> authServers() {
@@ -112,6 +128,10 @@ final class VelocityProxyConfiguration {
 
     boolean keepOfflineUuidCompatibility() {
         return keepOfflineUuidCompatibility;
+    }
+
+    boolean loadPremiumListFromBackend() {
+        return loadPremiumListFromBackend;
     }
 
     boolean isAuthServer(RegisteredServer server) {

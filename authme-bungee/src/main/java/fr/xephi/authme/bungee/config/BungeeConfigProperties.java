@@ -75,6 +75,13 @@ public final class BungeeConfigProperties implements SettingsHolder {
     public static final Property<Boolean> PREMIUM_KEEP_OFFLINE_UUID_COMPATIBILITY =
         newProperty("premium.keepOfflineUuidCompatibility", false);
 
+    @Comment({
+        "Request and accept the full premium username list from an AuthMe backend.",
+        "Disable this when premium_names.cache is provisioned directly in the proxy plugin folder."
+    })
+    public static final Property<Boolean> PREMIUM_LOAD_LIST_FROM_BACKEND =
+        newProperty("premium.loadListFromBackend", true);
+
     private BungeeConfigProperties() {
     }
 }

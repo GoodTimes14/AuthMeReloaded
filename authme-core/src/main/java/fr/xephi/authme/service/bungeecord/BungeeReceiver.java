@@ -42,6 +42,7 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
     private static final long MAX_AGE_MILLIS = 30_000L;
 
     private boolean isEnabled;
+    private boolean sendPremiumNamesToProxy;
     private String proxySharedSecret;
     private boolean channelRegistered;
 
@@ -63,6 +64,7 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
     public void reload(Settings settings) {
         this.proxySharedSecret = settings.getProperty(HooksSettings.PROXY_SHARED_SECRET);
         this.isEnabled = settings.getProperty(HooksSettings.BUNGEECORD);
+        this.sendPremiumNamesToProxy = settings.getProperty(HooksSettings.SEND_PREMIUM_NAMES_TO_PROXY);
         final Messenger messenger = plugin.getServer().getMessenger();
         if (messenger == null) {
             return;
@@ -110,24 +112,28 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
 
         if (type.get() == MessageType.PROXY_STARTED) {
             logger.info("Proxy plugin '" + argument + "' has started and registered the authme:main channel");
+            if (!sendPremiumNamesToProxy) {
+                logger.info("Premium username list sync is disabled on this backend; not sending chunks to proxy '"
+                    + argument + "'");
+                return;
+            }
             final String proxyName = argument;
             bukkitService.runTaskAsynchronously(() -> {
                 List<String> premiumNames = dataSource.getPremiumUsernames();
-                if (!premiumNames.isEmpty()) {
-                    bukkitService.scheduleSyncTaskFromOptionallyAsyncTask(() -> {
-                        // Re-fetch a carrier at send-time: the original player may have gone offline
-                        // during the async DB query.
-                        Player freshCarrier = bukkitService.getOnlinePlayers().stream()
-                            .findFirst().orElse(null);
-                        if (freshCarrier != null) {
-                            bungeeSender.sendPremiumList(freshCarrier, premiumNames);
-                            logger.info("Sent premium list (" + premiumNames.size() + " player(s)) to proxy '" + proxyName + "'");
-                        } else {
-                            logger.warning("Cannot send premium list to proxy '" + proxyName
-                                + "': no online player available as carrier.");
-                        }
-                    });
-                }
+                bukkitService.scheduleSyncTaskFromOptionallyAsyncTask(() -> {
+                    // Re-fetch a carrier at send-time: the original player may have gone offline
+                    // during the async DB query.
+                    Player freshCarrier = bukkitService.getOnlinePlayers().stream()
+                        .findFirst().orElse(null);
+                    if (freshCarrier != null) {
+                        bungeeSender.sendPremiumList(freshCarrier, premiumNames);
+                        logger.info("Sent premium list (" + premiumNames.size() + " player(s)) to proxy '"
+                            + proxyName + "'");
+                    } else {
+                        logger.warning("Cannot send premium list to proxy '" + proxyName
+                            + "': no online player available as carrier.");
+                    }
+                });
             });
             return;
         }

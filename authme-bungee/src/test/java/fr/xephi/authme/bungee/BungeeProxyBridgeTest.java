@@ -18,6 +18,7 @@ import net.md_5.bungee.api.event.ServerSwitchEvent;
 import net.md_5.bungee.api.plugin.PluginManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
@@ -25,6 +26,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -39,11 +43,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.WARN)
 class BungeeProxyBridgeTest {
+
+    @TempDir
+    private Path tempDirectory;
 
     @Mock
     private ProxyServer proxyServer;
@@ -408,6 +416,15 @@ class BungeeProxyBridgeTest {
     }
 
     @Test
+    void shouldNotRequestPremiumListFromBackendWhenLoadingIsDisabled() {
+        BungeeProxyBridge bridge = new BungeeProxyBridge(
+            proxyServer, logger, createConfiguration(false), new BungeeAuthenticationStore(), null);
+        bridge.broadcastProxyStartedHandshake();
+
+        verify(authServerInfo, never()).sendData(any(String.class), any(byte[].class), eq(false));
+    }
+
+    @Test
     void shouldDeferProxyStartedHandshakeWhenNoPlayersOnAuthServer() {
         given(proxyServer.getServers()).willReturn(Map.of("lobby", authServerInfo));
         given(authServerInfo.getName()).willReturn("lobby");
@@ -478,6 +495,8 @@ class BungeeProxyBridgeTest {
         given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
         given(pluginMessageEvent.getSender()).willReturn(sourceServer);
         given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Alice"));
+        given(sourceServer.getInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
         given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
         given(pendingConnection.getName()).willReturn("Alice");
         given(pendingConnection.isOnlineMode()).willReturn(false);
@@ -487,6 +506,68 @@ class BungeeProxyBridgeTest {
         bridge.onPlayerHandshake(playerHandshakeEvent);
 
         verify(pendingConnection).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldDeduplicateChunksAndPreserveNamesLoadedFromCache() throws IOException {
+        Files.writeString(tempDirectory.resolve("premium_names.cache"), "Alice\n");
+        given(pluginMessageEvent.isCancelled()).willReturn(false);
+        given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSender()).willReturn(sourceServer);
+        given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, false, "Bob,bob,BOB"));
+        given(sourceServer.getInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice", "Bob");
+        given(pendingConnection.isOnlineMode()).willReturn(false);
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(),
+            new BungeeAuthenticationStore(), tempDirectory);
+        bridge.onPluginMessage(pluginMessageEvent);
+        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPlayerHandshake(playerHandshakeEvent);
+
+        verify(pendingConnection, times(2)).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldRemoveCachedNamesMissingFromCompletedChunkSync() throws IOException {
+        Files.writeString(tempDirectory.resolve("premium_names.cache"), "Alice\nBob\n");
+        given(pluginMessageEvent.isCancelled()).willReturn(false);
+        given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSender()).willReturn(sourceServer);
+        given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Bob,Charlie"));
+        given(sourceServer.getInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice", "Bob", "Charlie");
+        given(pendingConnection.isOnlineMode()).willReturn(false);
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(),
+            new BungeeAuthenticationStore(), tempDirectory);
+        bridge.onPluginMessage(pluginMessageEvent);
+        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPlayerHandshake(playerHandshakeEvent);
+
+        verify(pendingConnection, times(2)).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldIgnorePremiumChunksWhenBackendLoadingIsDisabled() {
+        given(pluginMessageEvent.isCancelled()).willReturn(false);
+        given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSender()).willReturn(sourceServer);
+        given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Alice"));
+        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(false),
+            new BungeeAuthenticationStore(), null);
+        bridge.onPluginMessage(pluginMessageEvent);
+        bridge.onPlayerHandshake(playerHandshakeEvent);
+
+        verify(pendingConnection, never()).setOnlineMode(true);
     }
 
     @Test
@@ -569,9 +650,14 @@ class BungeeProxyBridgeTest {
     }
 
     private static BungeeProxyConfiguration createConfiguration() {
+        return createConfiguration(true);
+    }
+
+    private static BungeeProxyConfiguration createConfiguration(boolean loadPremiumListFromBackend) {
         return new BungeeProxyConfiguration(
             Set.of("lobby"), false, true, Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
-            true, true, "Authentication required.", true, false, "", "", "test-secret", false);
+            true, true, "Authentication required.", true, false, "", "", "test-secret", false,
+            loadPremiumListFromBackend);
     }
 
     private static byte[] createAuthMePayload(String typeId, String playerName) {

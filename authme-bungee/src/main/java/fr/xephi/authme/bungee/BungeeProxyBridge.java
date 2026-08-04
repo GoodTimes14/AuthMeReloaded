@@ -31,9 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -42,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -68,8 +67,9 @@ public final class BungeeProxyBridge implements Listener {
     private final BungeeAuthenticationStore authenticationStore;
     private final Map<String, AtomicInteger> pendingAutoLogins = new ConcurrentHashMap<>();
     private final Set<String> notifiedAuthServers = ConcurrentHashMap.newKeySet();
-    private volatile Set<String> premiumUsernames = ConcurrentHashMap.newKeySet();
-    private List<String> premiumListBuffer = new ArrayList<>();
+    private final Map<String, Long> premiumUsernames = new ConcurrentHashMap<>();
+    private final AtomicLong premiumListGeneration = new AtomicLong();
+    private final Map<String, PremiumListSync> premiumListSyncs = new ConcurrentHashMap<>();
     // Players with a pending premium verification (ran /premium but not yet confirmed via reconnect)
     private volatile Set<String> pendingPremiumUsernames = ConcurrentHashMap.newKeySet();
     private final BungeePremiumOnlineModeHandler premiumOnlineModeHandler;
@@ -100,19 +100,16 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     private void loadPremiumNamesCache() {
-        Set<String> loaded = new HashSet<>();
+        int initialSize = premiumUsernames.size();
         try (BufferedReader reader = Files.newBufferedReader(cacheFile, StandardCharsets.UTF_8)) {
             String line;
             while ((line = reader.readLine()) != null) {
                 String name = line.trim();
                 if (!name.isEmpty()) {
-                    loaded.add(name);
+                    premiumUsernames.put(normalizeName(name), premiumListGeneration.get());
                 }
             }
-            Set<String> newSet = ConcurrentHashMap.newKeySet();
-            newSet.addAll(loaded);
-            premiumUsernames = newSet;
-            logger.info("Loaded " + loaded.size() + " premium username(s) from cache");
+            logger.info("Loaded " + (premiumUsernames.size() - initialSize) + " premium username(s) from cache");
         } catch (NoSuchFileException ignored) {
             // No cache yet — first startup
         } catch (IOException e) {
@@ -124,7 +121,7 @@ public final class BungeeProxyBridge implements Listener {
         if (cacheFile == null) {
             return;
         }
-        Set<String> snapshot = new HashSet<>(premiumUsernames);
+        Set<String> snapshot = new HashSet<>(premiumUsernames.keySet());
         retryScheduler.execute(() -> {
             Path tmp = cacheFile.resolveSibling(cacheFile.getFileName() + ".tmp");
             try (BufferedWriter writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
@@ -140,8 +137,14 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     void reload(BungeeProxyConfiguration configuration) {
+        boolean startBackendListLoading = !this.configuration.loadPremiumListFromBackend()
+            && configuration.loadPremiumListFromBackend();
         this.configuration = configuration;
         premiumVerificationManager.refreshRegistration();
+        if (startBackendListLoading) {
+            notifiedAuthServers.clear();
+            broadcastProxyStartedHandshake();
+        }
         logger.info("Configuration reloaded");
     }
 
@@ -162,6 +165,8 @@ public final class BungeeProxyBridge implements Listener {
 
         logger.info("premium.keepOfflineUuidCompatibility is "
             + (configuration.keepOfflineUuidCompatibility() ? "enabled" : "disabled"));
+        logger.info("premium.loadListFromBackend is "
+            + (configuration.loadPremiumListFromBackend() ? "enabled" : "disabled"));
 
         if (configuration.sendOnLogoutEnabled() && configuration.sendOnLogoutTarget().isEmpty()) {
             logger.warning("sendOnLogout is enabled but unloggedUserServer is empty; logout redirects will be skipped");
@@ -183,7 +188,7 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     private boolean requiresPremiumVerification(String normalizedName) {
-        return premiumUsernames.contains(normalizedName) || pendingPremiumUsernames.contains(normalizedName);
+        return premiumUsernames.containsKey(normalizedName) || pendingPremiumUsernames.contains(normalizedName);
     }
 
     private boolean isPendingPremiumVerification(String normalizedName) {
@@ -199,6 +204,10 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     void broadcastProxyStartedHandshake() {
+        if (!configuration.loadPremiumListFromBackend()) {
+            logger.info("Backend premium list loading is disabled; using premium_names.cache only");
+            return;
+        }
         byte[] payload = createProxyStartedMessage();
         int notified = 0;
         int deferred = 0;
@@ -282,7 +291,7 @@ public final class BungeeProxyBridge implements Listener {
                 + " from server '" + server.getInfo().getName() + "'");
             cancelPendingLogin(parsedMessage.playerName());
         } else if (PREMIUM_SET_MESSAGE.equals(parsedMessage.typeId())) {
-            premiumUsernames.add(parsedMessage.playerName());
+            premiumUsernames.put(parsedMessage.playerName(), premiumListGeneration.get());
             pendingPremiumUsernames.remove(parsedMessage.playerName());
             logger.fine(() -> "Premium enabled for '" + parsedMessage.playerName() + "' (proxy cache updated)");
             savePremiumNamesAsync();
@@ -297,40 +306,59 @@ public final class BungeeProxyBridge implements Listener {
             premiumVerificationManager.clearVerifiedPremium(parsedMessage.playerName());
             logger.fine(() -> "Pending premium verification started for '" + parsedMessage.playerName() + "'");
         } else if (PREMIUM_LIST_MESSAGE.equals(parsedMessage.typeId())) {
-            Set<String> newPremiumSet = ConcurrentHashMap.newKeySet();
-            if (!parsedMessage.playerName().isEmpty()) {
-                for (String name : parsedMessage.playerName().split(",")) {
-                    if (!name.isEmpty()) {
-                        newPremiumSet.add(normalizeName(name.trim()));
-                    }
-                }
+            if (!configuration.loadPremiumListFromBackend()) {
+                logger.fine("Ignored premium list from backend because premium.loadListFromBackend is disabled");
+                return;
             }
-            premiumUsernames = newPremiumSet;
-            logger.info("Premium list received from backend: " + premiumUsernames.size() + " premium player(s)");
+            long generation = premiumListGeneration.incrementAndGet();
+            premiumListSyncs.clear();
+            mergePremiumNames(parsedMessage.playerName(), generation);
+            removeNamesMissingFromGeneration(generation);
+            logger.info("Premium list merged from backend: " + premiumUsernames.size() + " premium player(s) cached");
+            savePremiumNamesAsync();
         } else if (PREMIUM_LIST_CHUNK_MESSAGE.equals(parsedMessage.typeId())) {
+            if (!configuration.loadPremiumListFromBackend()) {
+                logger.fine("Ignored premium list chunk from backend because premium.loadListFromBackend is disabled");
+                return;
+            }
             String[] parts = parsedMessage.playerName().split(":", 3);
             if (parts.length < 3) {
                 logger.warning("Malformed premium.list.chunk payload: " + parsedMessage.playerName());
                 return;
             }
-            if ("0".equals(parts[0])) {
-                premiumListBuffer = new ArrayList<>();
+            int sequence;
+            try {
+                sequence = Integer.parseInt(parts[0]);
+            } catch (NumberFormatException e) {
+                logger.warning("Malformed premium.list.chunk sequence: " + parts[0]);
+                return;
             }
-            String csv = parts[2];
-            if (!csv.isEmpty()) {
-                for (String name : csv.split(",")) {
-                    if (!name.isEmpty()) {
-                        premiumListBuffer.add(normalizeName(name.trim()));
-                    }
-                }
+            String sourceServer = server.getInfo().getName();
+            PremiumListSync sync = premiumListSyncs.get(sourceServer);
+            if (sequence == 0) {
+                sync = new PremiumListSync(premiumListGeneration.incrementAndGet(), 0);
+                premiumListSyncs.put(sourceServer, sync);
             }
+            if (sync == null || sequence != sync.nextSequence()) {
+                premiumListSyncs.remove(sourceServer);
+                logger.warning("Ignored out-of-order premium.list.chunk sequence " + sequence
+                    + " from backend '" + sourceServer + "'");
+                return;
+            }
+            if (sync.generation() != premiumListGeneration.get()) {
+                premiumListSyncs.remove(sourceServer);
+                return;
+            }
+            mergePremiumNames(parts[2], sync.generation());
             if ("1".equals(parts[1])) {
-                Set<String> newPremiumSet = ConcurrentHashMap.newKeySet();
-                newPremiumSet.addAll(premiumListBuffer);
-                premiumUsernames = newPremiumSet;
-                premiumListBuffer = new ArrayList<>();
-                logger.info("Premium list received from backend: " + premiumUsernames.size() + " premium player(s)");
+                premiumListSyncs.remove(sourceServer);
+                removeNamesMissingFromGeneration(sync.generation());
+                logger.info("Premium list chunks merged from backend: " + premiumUsernames.size()
+                    + " premium player(s) cached");
                 savePremiumNamesAsync();
+            } else {
+                premiumListSyncs.put(sourceServer,
+                    new PremiumListSync(sync.generation(), sync.nextSequence() + 1));
             }
         }
     }
@@ -474,7 +502,7 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     private void sendProxyStartedHandshakeIfPending(ServerInfo server) {
-        if (!configuration.isAuthServer(server)) {
+        if (!configuration.loadPremiumListFromBackend() || !configuration.isAuthServer(server)) {
             return;
         }
         String serverName = server.getName();
@@ -618,6 +646,22 @@ public final class BungeeProxyBridge implements Listener {
         return output.toByteArray();
     }
 
+    private void mergePremiumNames(String csv, long generation) {
+        if (csv.isEmpty()) {
+            return;
+        }
+        for (String name : csv.split(",")) {
+            String normalizedName = normalizeName(name.trim());
+            if (!normalizedName.isEmpty()) {
+                premiumUsernames.put(normalizedName, generation);
+            }
+        }
+    }
+
+    private void removeNamesMissingFromGeneration(long generation) {
+        premiumUsernames.entrySet().removeIf(entry -> entry.getValue() < generation);
+    }
+
     private static String normalizeName(String playerName) {
         return playerName.toLowerCase(Locale.ROOT);
     }
@@ -627,5 +671,8 @@ public final class BungeeProxyBridge implements Listener {
         private static ParsedPluginMessage ignored() {
             return new ParsedPluginMessage(null, null);
         }
+    }
+
+    private record PremiumListSync(long generation, int nextSequence) {
     }
 }

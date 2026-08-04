@@ -48,4 +48,6 @@ premium:
     # When false, premium players keep their Mojang UUID on the backend instead.
     # False uses Bungee's local online-mode handshake path and does not require PacketEvents.
     keepOfflineUuidCompatibility: false
-
+    # Request and accept the full premium username list from an AuthMe backend.
+    # Disable this when premium_names.cache is provisioned directly in the proxy plugin folder.
+    loadListFromBackend: true

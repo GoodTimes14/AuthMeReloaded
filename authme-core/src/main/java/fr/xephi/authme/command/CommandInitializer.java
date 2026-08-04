@@ -11,6 +11,7 @@ import fr.xephi.authme.command.executable.authme.FirstSpawnCommand;
 import fr.xephi.authme.command.executable.authme.ForceLoginCommand;
 import fr.xephi.authme.command.executable.authme.GetEmailCommand;
 import fr.xephi.authme.command.executable.authme.GetIpCommand;
+import fr.xephi.authme.command.executable.authme.GeneratePremiumCacheCommand;
 import fr.xephi.authme.command.executable.authme.LastLoginCommand;
 import fr.xephi.authme.command.executable.authme.PurgeBannedPlayersCommand;
 import fr.xephi.authme.command.executable.authme.PurgeCommand;
@@ -411,6 +412,16 @@ public class CommandInitializer {
             .detailedDescription("Creates a backup of the registered users.")
             .permission(AdminPermission.BACKUP)
             .executableCommand(BackupCommand.class)
+            .register();
+
+        // Generate proxy premium cache command
+        CommandDescription.builder()
+            .parent(authmeBase)
+            .labels("generatepremiumcache", "premiumcache")
+            .description("Generate the proxy premium cache")
+            .detailedDescription("Generates a full premium_names.cache file from the configured database.")
+            .permission(AdminPermission.GENERATE_PREMIUM_CACHE)
+            .executableCommand(GeneratePremiumCacheCommand.class)
             .register();
 
         // Register the purgelastposition command

@@ -42,12 +42,16 @@ Hooks:
   # Required only when using AuthMe behind Velocity/Bungee
   bungeecord: true
   proxySharedSecret: "same-secret-as-proxy"
+  # In a multi-lobby network, enable this on exactly one lobby.
+  sendPremiumNamesToProxy: true
 ```
 
 ```yaml
 # Proxy config (Velocity or Bungee)
 premium:
   keepOfflineUuidCompatibility: false
+  # Set false after manually provisioning premium_names.cache on the proxy.
+  loadListFromBackend: true
 ```
 
 ### 3. Enroll players
@@ -160,6 +164,12 @@ If either check fails, the premium auto-login request is rejected.
 **Premium cache synchronization:**
 
 - When the proxy plugin starts, the backend sends the full list of enrolled premium usernames.
+- For a large database, run `/authme generatepremiumcache` on a backend, copy the generated file
+  from `plugins/AuthMe/premium_names.cache` into the proxy plugin folder, set
+  `premium.loadListFromBackend: false` on the proxy and `Hooks.sendPremiumNamesToProxy: false` on
+  every backend, then restart the proxy. This avoids transferring the full list through plugin messages.
+- In a multi-lobby setup that still uses chunk synchronization, set `Hooks.sendPremiumNamesToProxy: true`
+  on exactly one lobby and `false` on all other lobbies so only one backend answers the proxy request.
 - When a player runs `/premium` or `/authme premium <player>`, the backend notifies the proxy
   immediately so the cache stays up to date.
 - Pending enrollments are stored in `<DataSource.mySQLTablename>_pending_premium`. Backend servers
@@ -219,6 +229,7 @@ settings:
 | `/freemium` | `authme.player.freemium` | Remove the calling player from premium bypass. |
 | `/authme premium <player>` | `authme.admin.setpremium` | Enrol a player (admin). |
 | `/authme freemium <player>` | `authme.admin.setfreemium` | Remove a player from premium bypass (admin). |
+| `/authme generatepremiumcache` | `authme.admin.generatepremiumcache` | Generate a complete proxy `premium_names.cache` from the database. |
 
 ---
 

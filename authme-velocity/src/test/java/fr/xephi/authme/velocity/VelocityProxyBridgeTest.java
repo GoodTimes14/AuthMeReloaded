@@ -25,6 +25,7 @@ import fr.xephi.authme.velocity.events.AuthMeVelocityLogoutEvent;
 import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
@@ -33,6 +34,9 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.slf4j.Logger;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Set;
 
@@ -51,6 +55,9 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.WARN)
 class VelocityProxyBridgeTest {
+
+    @TempDir
+    private Path tempDirectory;
 
     @Mock
     private ProxyServer proxyServer;
@@ -111,6 +118,15 @@ class VelocityProxyBridgeTest {
         bridge.registerChannels();
 
         verify(channelRegistrar).register(VelocityProxyBridge.AUTHME_CHANNEL, VelocityProxyBridge.AUTHME_LEGACY_CHANNEL);
+    }
+
+    @Test
+    void shouldNotRequestPremiumListFromBackendWhenLoadingIsDisabled() {
+        VelocityProxyBridge bridge = new VelocityProxyBridge(
+            proxyServer, logger, createConfiguration(false), new VelocityAuthenticationStore(), null);
+        bridge.broadcastProxyStartedHandshake();
+
+        verify(authServer, never()).sendPluginMessage(any(), any(byte[].class));
     }
 
     @Test
@@ -642,6 +658,99 @@ class VelocityProxyBridgeTest {
         assertEquals(PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString(), event.getResult().toString());
     }
 
+    @Test
+    void shouldDeduplicateChunksAndPreserveNamesLoadedFromCache() throws IOException {
+        Files.writeString(tempDirectory.resolve("premium_names.cache"), "Alice\n");
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, false, "Bob,bob,BOB"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(),
+            new VelocityAuthenticationStore(), tempDirectory);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        PreLoginEvent aliceEvent = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        PreLoginEvent bobEvent = new PreLoginEvent(mock(InboundConnection.class), "Bob", null);
+        bridge.onPreLogin(aliceEvent);
+        bridge.onPreLogin(bobEvent);
+
+        String forceOnlineMode = PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString();
+        assertEquals(forceOnlineMode, aliceEvent.getResult().toString());
+        assertEquals(forceOnlineMode, bobEvent.getResult().toString());
+    }
+
+    @Test
+    void shouldRemoveCachedNamesMissingFromCompletedChunkSync() throws IOException {
+        Files.writeString(tempDirectory.resolve("premium_names.cache"), "Alice\nBob\n");
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Bob,Charlie"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(),
+            new VelocityAuthenticationStore(), tempDirectory);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        PreLoginEvent aliceEvent = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        PreLoginEvent bobEvent = new PreLoginEvent(mock(InboundConnection.class), "Bob", null);
+        PreLoginEvent charlieEvent = new PreLoginEvent(mock(InboundConnection.class), "Charlie", null);
+        bridge.onPreLogin(aliceEvent);
+        bridge.onPreLogin(bobEvent);
+        bridge.onPreLogin(charlieEvent);
+
+        String forceOnlineMode = PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString();
+        assertTrue(aliceEvent.getResult().isAllowed());
+        assertEquals(forceOnlineMode, bobEvent.getResult().toString());
+        assertEquals(forceOnlineMode, charlieEvent.getResult().toString());
+    }
+
+    @Test
+    void shouldReplaceEntirePremiumNamesCacheFromFileOnReload() throws IOException {
+        Path cacheFile = tempDirectory.resolve("premium_names.cache");
+        Files.writeString(cacheFile, "Alice\n");
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(),
+            new VelocityAuthenticationStore(), tempDirectory);
+        Files.writeString(cacheFile, "Bob\n");
+
+        bridge.reload(createConfiguration());
+
+        PreLoginEvent aliceEvent = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        PreLoginEvent bobEvent = new PreLoginEvent(mock(InboundConnection.class), "Bob", null);
+        bridge.onPreLogin(aliceEvent);
+        bridge.onPreLogin(bobEvent);
+
+        assertTrue(aliceEvent.getResult().isAllowed());
+        assertEquals(PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString(),
+            bobEvent.getResult().toString());
+    }
+
+    @Test
+    void shouldIgnorePremiumChunksWhenBackendLoadingIsDisabled() {
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Alice"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(false),
+            new VelocityAuthenticationStore(), null);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        PreLoginEvent event = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(event);
+
+        assertTrue(event.getResult().isAllowed());
+    }
+
     private static byte[] createChunkPayload(int seq, boolean last, String csv) {
         ByteArrayDataOutput output = ByteStreams.newDataOutput();
         output.writeUTF("premium.list.chunk");
@@ -650,10 +759,14 @@ class VelocityProxyBridgeTest {
     }
 
     private static VelocityProxyConfiguration createConfiguration() {
+        return createConfiguration(true);
+    }
+
+    private static VelocityProxyConfiguration createConfiguration(boolean loadPremiumListFromBackend) {
         return new VelocityProxyConfiguration(Set.of("lobby"), false, true,
             "Authentication required.", true, false, "", true,
             Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
-            true, "", "test-secret", false);
+            true, "", "test-secret", false, loadPremiumListFromBackend);
     }
 
     private static byte[] createAuthMePayload(String typeId, String playerName) {

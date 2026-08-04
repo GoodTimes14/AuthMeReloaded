@@ -16,6 +16,7 @@ and Paper 1.21 builds.
 - **authme.admin.converter** – Administrator command to convert old or other data to AuthMe data.
 - **authme.admin.firstspawn** – Administrator command to teleport to the first AuthMe spawn.
 - **authme.admin.forcelogin** – Administrator command to force-login an existing user.
+- **authme.admin.generatepremiumcache** – Allows generating the proxy premium username cache.
 - **authme.admin.getemail** – Administrator command to get the email address of a user, if set.
 - **authme.admin.getip** – Administrator command to get the last known IP of a user.
 - **authme.admin.lastlogin** – Administrator command to see the last login date and time of a user.

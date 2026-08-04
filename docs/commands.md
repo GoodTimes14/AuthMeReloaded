@@ -44,6 +44,8 @@ The command tree is shared across the current Spigot Legacy, Spigot 1.21, and Pa
   <br />Requires `authme.admin.purgeplayer`
 - **/authme backup**: Creates a backup of the registered users.
   <br />Requires `authme.admin.backup`
+- **/authme generatepremiumcache**: Generates a full premium_names.cache file from the configured database.
+  <br />Requires `authme.admin.generatepremiumcache`
 - **/authme resetpos** &lt;player/*>: Purge the last know position of the specified player or all of them.
   <br />Requires `authme.admin.purgelastpos`
 - **/authme purgebannedplayers**: Purge all AuthMeReloaded data for banned players.

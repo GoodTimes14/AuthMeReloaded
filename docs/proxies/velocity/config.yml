@@ -48,4 +48,6 @@ premium:
     # When false, premium players keep their Mojang UUID on the backend instead.
     # Velocity can do both modes natively; false is the default.
     keepOfflineUuidCompatibility: false
-
+    # Request and accept the full premium username list from an AuthMe backend.
+    # Disable this when premium_names.cache is provisioned directly in the proxy plugin folder.
+    loadListFromBackend: true

@@ -24,6 +24,15 @@ public final class HooksSettings implements SettingsHolder {
         newProperty("Hooks.sendPlayerTo", "");
 
     @Comment({
+        "Send the full premium username list to the proxy when it requests a startup sync.",
+        "In a multi-lobby network, enable this on at most one backend.",
+        "This prevents concurrent premium-name chunk streams.",
+        "Disable this everywhere when premium_names.cache is provisioned directly on the proxy."
+    })
+    public static final Property<Boolean> SEND_PREMIUM_NAMES_TO_PROXY =
+        newProperty("Hooks.sendPremiumNamesToProxy", true);
+
+    @Comment({
         "Shared secret used to verify perform.login messages from the AuthMe proxy plugin.",
         "Must match the proxySharedSecret value in your AuthMe Velocity or Bungee proxy config.",
         "All backend servers must have the same value set here.",

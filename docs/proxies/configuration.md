@@ -232,6 +232,31 @@ PacketEvents is only required on the **Bungee** proxy when this setting is `true
 
 ---
 
+### Premium list loading — `premium.loadListFromBackend`
+
+Controls whether the proxy requests the complete premium username list from a backend over the
+plugin messaging channel when it starts.
+
+```yaml
+premium:
+  loadListFromBackend: true   # default
+```
+
+- `true` (**default**) — request the database list from a backend and merge it into the proxy cache
+- `false` — load `premium_names.cache` from the proxy plugin folder without requesting list chunks
+
+Use `false` for large databases when you provision the cache file yourself. Generate it on a backend
+with `/authme generatepremiumcache`, copy it from `plugins/AuthMe/premium_names.cache` to
+`plugins/AuthMeBungee/premium_names.cache` or `plugins/authmevelocity/premium_names.cache`, and restart
+the proxy. Set `Hooks.sendPremiumNamesToProxy: false` on every backend as defense in depth. Incremental
+premium enable/disable notifications continue updating the proxy cache.
+
+When backend list loading remains enabled in a multi-lobby network, set
+`Hooks.sendPremiumNamesToProxy: true` on exactly one lobby and `false` on the others. This prevents
+multiple backends from sending overlapping full-list chunk streams.
+
+---
+
 ## Multi-proxy setup
 
 Some networks run multiple proxy instances behind a load balancer (e.g., two Velocity nodes behind HAProxy or TCPShield). The following explains what works automatically and what requires manual coordination.

@@ -29,6 +29,7 @@ class BungeeConfigManagerTest {
         assertFalse(configManager.getConfiguration().autoLoginEnabled());
         assertFalse(configManager.getConfiguration().sharedSecret().isEmpty());
         assertFalse(configManager.getConfiguration().keepOfflineUuidCompatibility());
+        assertTrue(configManager.getConfiguration().loadPremiumListFromBackend());
     }
 
     @Test
@@ -60,6 +61,7 @@ sendOnLogout: true
 unloggedUserServer: LiMbO
 premium:
   keepOfflineUuidCompatibility: true
+  loadListFromBackend: false
 """);
 
         BungeeProxyConfiguration configuration = new BungeeConfigManager(tempDirectory).getConfiguration();
@@ -75,5 +77,6 @@ premium:
         assertTrue(configuration.sendOnLogoutEnabled());
         assertEquals("limbo", configuration.sendOnLogoutTarget());
         assertTrue(configuration.keepOfflineUuidCompatibility());
+        assertFalse(configuration.loadPremiumListFromBackend());
     }
 }

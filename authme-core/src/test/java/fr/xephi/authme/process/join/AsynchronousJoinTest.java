@@ -2,6 +2,7 @@ package fr.xephi.authme.process.join;
 
 import fr.xephi.authme.TestHelper;
 import fr.xephi.authme.data.ProxySessionManager;
+import fr.xephi.authme.data.auth.PlayerAuth;
 import fr.xephi.authme.data.auth.PlayerCache;
 import fr.xephi.authme.data.limbo.LimboService;
 import fr.xephi.authme.datasource.DataSource;
@@ -53,6 +54,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -324,6 +326,26 @@ public class AsynchronousJoinTest {
         verify(limboService, never()).createLimboPlayer(player, true);
         verify(service, never()).send(eq(player), eq(fr.xephi.authme.message.MessageKey.PREMIUM_PENDING_FAIL));
         verify(bungeeSender, never()).sendPremiumUnset("Bobby");
+    }
+
+    @Test
+    public void shouldRefreshPremiumProxyCacheEveryTimePremiumPlayerJoins() {
+        Player player = mockPlayer("Bobby");
+        setUpRegisteredJoin(player);
+        given(service.getProperty(PremiumSettings.ENABLE_PREMIUM)).willReturn(true);
+        given(bungeeSender.isEnabled()).willReturn(true);
+        UUID premiumUuid = UUID.randomUUID();
+        given(player.getUniqueId()).willReturn(premiumUuid);
+        PlayerAuth auth = mock(PlayerAuth.class);
+        given(database.getAuth("bobby")).willReturn(auth);
+        given(auth.isPremium()).willReturn(true);
+        given(auth.getPremiumUuid()).willReturn(premiumUuid);
+
+        asynchronousJoin.processJoin(player);
+        asynchronousJoin.processJoin(player);
+
+        verify(bungeeSender, times(2)).sendPremiumSet("Bobby");
+        verify(asynchronousLogin, times(2)).forceLoginFromProxy(player);
     }
 
     @Test

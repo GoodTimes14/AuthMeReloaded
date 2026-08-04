@@ -76,6 +76,7 @@ permissions:
       authme.admin.converter: true
       authme.admin.firstspawn: true
       authme.admin.forcelogin: true
+      authme.admin.generatepremiumcache: true
       authme.admin.getemail: true
       authme.admin.getip: true
       authme.admin.lastlogin: true
@@ -120,6 +121,9 @@ permissions:
     default: op
   authme.admin.forcelogin:
     description: Administrator command to force-login an existing user.
+    default: op
+  authme.admin.generatepremiumcache:
+    description: Allows generating the proxy premium username cache.
     default: op
   authme.admin.getemail:
     description: Administrator command to get the email address of a user, if set.
