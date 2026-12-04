@@ -176,6 +176,14 @@ If either check fails, the premium auto-login request is rejected.
   that share the configured SQL database can therefore complete a verification requested in a
   different lobby.
 
+As an alternative, set `premium.database.enabled: true` in the Bungee or Velocity configuration.
+The proxy then pauses each joining connection while it queries that one name from the account and
+pending-premium tables. It does not consume premium cache notifications or full-list chunks in this
+mode, so a stale `premium.set` or missing `premium.unset` cannot trap the player in the proxy cache.
+Database failures deny the login rather than falling back to stale state. See
+[Direct premium database lookup](proxies/configuration.md#direct-premium-database-lookup--premiumdatabase)
+for the read-only account and TLS settings.
+
 > **Security:** `Hooks.bungeecord: true` enables proxy-backed login handling, so backend ports
 > must only be reachable by the proxy. Do not expose backend servers directly to players.
 

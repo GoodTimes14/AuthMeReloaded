@@ -1,5 +1,6 @@
 package fr.xephi.authme.bungee;
 
+import fr.xephi.authme.proxy.database.ProxyDatabaseType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,6 +31,7 @@ class BungeeConfigManagerTest {
         assertFalse(configManager.getConfiguration().sharedSecret().isEmpty());
         assertFalse(configManager.getConfiguration().keepOfflineUuidCompatibility());
         assertTrue(configManager.getConfiguration().loadPremiumListFromBackend());
+        assertFalse(configManager.getConfiguration().premiumDatabase().enabled());
     }
 
     @Test
@@ -78,5 +80,40 @@ premium:
         assertEquals("limbo", configuration.sendOnLogoutTarget());
         assertTrue(configuration.keepOfflineUuidCompatibility());
         assertFalse(configuration.loadPremiumListFromBackend());
+    }
+
+    @Test
+    void shouldLoadDirectPremiumDatabaseSettings() throws IOException {
+        Files.writeString(tempDirectory.resolve("config.yml"), """
+premium:
+  database:
+    enabled: true
+    type: POSTGRESQL
+    host: database.internal
+    port: 5433
+    name: minecraft
+    username: authme_reader
+    password: secret
+    table: public.authme
+    usernameColumn: player_name
+    premiumUuidColumn: premium_uuid
+    poolSize: 3
+    connectionTimeoutMillis: 2500
+    useSsl: true
+    verifyCertificate: false
+    allowPublicKeyRetrieval: false
+""");
+
+        var database = new BungeeConfigManager(tempDirectory).getConfiguration().premiumDatabase();
+
+        assertTrue(database.enabled());
+        assertEquals(ProxyDatabaseType.POSTGRESQL, database.type());
+        assertEquals("database.internal", database.host());
+        assertEquals(5433, database.port());
+        assertEquals("public.authme", database.table());
+        assertEquals("player_name", database.usernameColumn());
+        assertEquals("premium_uuid", database.premiumUuidColumn());
+        assertEquals(2500L, database.connectionTimeoutMillis());
+        assertFalse(database.verifyCertificate());
     }
 }

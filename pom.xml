@@ -55,6 +55,7 @@
     </licenses>
 
     <modules>
+        <module>authme-proxy-database</module>
         <module>authme-core</module>
         <module>authme-tools</module>
         <module>authme-spigot-legacy</module>

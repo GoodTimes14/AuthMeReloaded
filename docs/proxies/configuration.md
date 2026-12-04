@@ -257,6 +257,62 @@ multiple backends from sending overlapping full-list chunk streams.
 
 ---
 
+### Direct premium database lookup — `premium.database`
+
+As an alternative to the premium-name cache and backend list messages, both proxy plugins can read a
+player's premium state directly from the AuthMe SQL database before every login:
+
+```yaml
+premium:
+  database:
+    enabled: true
+    type: MYSQL                 # MYSQL, MARIADB, or POSTGRESQL
+    host: 127.0.0.1
+    port: 3306
+    name: authme
+    username: authme_proxy
+    password: change-me
+    table: authme
+    usernameColumn: username
+    premiumUuidColumn: premiumUUID
+    poolSize: 2
+    connectionTimeoutMillis: 3000
+    useSsl: true
+    verifyCertificate: true
+    allowPublicKeyRetrieval: false
+```
+
+When enabled, this mode is authoritative:
+
+- the proxy pauses that connection's login phase while it performs one lookup for the joining name;
+- no complete premium-name snapshot is loaded or refreshed;
+- `premium.set`, `premium.unset`, `premium.pending.set`, and premium-list messages do not modify the
+  decision for that login;
+- `premium.loadListFromBackend` and `premium_names.cache` are ignored for premium decisions while
+  direct lookup remains enabled;
+- a database error or timeout denies the login instead of using potentially stale state;
+- `/avreloadproxy` and `/abreloadproxy` recreate the database pool from the reloaded settings, and
+  every subsequent login uses the new configuration.
+
+On Bungee with `premium.keepOfflineUuidCompatibility: true`, PacketEvents holds the player's initial
+login packet until this lookup completes; cracked players then resume the normal offline login path.
+The proxy does not block a shared network thread while it waits.
+
+The lookup reads the configured account table and its `<table>_pending_premium` companion table. The
+proxy account only needs `SELECT` on those two tables. For example, with the default MySQL table name:
+
+```sql
+GRANT SELECT ON authme.authme TO 'authme_proxy'@'proxy-host';
+GRANT SELECT ON authme.authme_pending_premium TO 'authme_proxy'@'proxy-host';
+```
+
+Match `table`, `usernameColumn`, and `premiumUuidColumn` to the backend's corresponding AuthMe data
+source settings. SQLite is not supported by this proxy module; use MySQL, MariaDB, or PostgreSQL.
+Keep the database endpoint private, use a dedicated read-only account, and keep TLS certificate
+verification enabled whenever the database is reached over a network.
+
+---
+
 ## Multi-proxy setup
 
 Some networks run multiple proxy instances behind a load balancer (e.g., two Velocity nodes behind HAProxy or TCPShield). The following explains what works automatically and what requires manual coordination.

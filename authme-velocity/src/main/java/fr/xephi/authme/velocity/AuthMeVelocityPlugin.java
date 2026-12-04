@@ -3,6 +3,7 @@ package fr.xephi.authme.velocity;
 import com.google.inject.Inject;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
@@ -63,8 +64,8 @@ public final class AuthMeVelocityPlugin extends AbstractAuthMeVelocityPlugin {
     }
 
     @Subscribe
-    public void onPreLogin(PreLoginEvent event) {
-        proxyBridge.onPreLogin(event);
+    public EventTask onPreLogin(PreLoginEvent event) {
+        return EventTask.resumeWhenComplete(proxyBridge.onPreLogin(event));
     }
 
     @Subscribe

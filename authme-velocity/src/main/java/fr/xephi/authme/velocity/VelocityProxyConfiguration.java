@@ -2,6 +2,7 @@ package fr.xephi.authme.velocity;
 
 import ch.jalu.configme.SettingsManager;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
+import fr.xephi.authme.proxy.database.PremiumDatabaseConfiguration;
 import fr.xephi.authme.velocity.config.VelocityConfigProperties;
 
 import java.util.Collection;
@@ -27,6 +28,7 @@ final class VelocityProxyConfiguration {
     private final String sharedSecret;
     private final boolean keepOfflineUuidCompatibility;
     private final boolean loadPremiumListFromBackend;
+    private final PremiumDatabaseConfiguration premiumDatabase;
 
     VelocityProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
                                boolean serverSwitchRequiresAuth, String serverSwitchKickMessage,
@@ -38,7 +40,7 @@ final class VelocityProxyConfiguration {
         this(authServers, allServersAreAuthServers, serverSwitchRequiresAuth, serverSwitchKickMessage,
             autoLoginEnabled, sendOnLogoutEnabled, sendOnLogoutTarget, commandsRequireAuth,
             commandWhitelist, chatRequiresAuth, loginServer, sharedSecret,
-            keepOfflineUuidCompatibility, true);
+            keepOfflineUuidCompatibility, true, PremiumDatabaseConfiguration.disabled());
     }
 
     VelocityProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
@@ -48,6 +50,20 @@ final class VelocityProxyConfiguration {
                                Set<String> commandWhitelist, boolean chatRequiresAuth,
                                String loginServer, String sharedSecret,
                                boolean keepOfflineUuidCompatibility, boolean loadPremiumListFromBackend) {
+        this(authServers, allServersAreAuthServers, serverSwitchRequiresAuth, serverSwitchKickMessage,
+            autoLoginEnabled, sendOnLogoutEnabled, sendOnLogoutTarget, commandsRequireAuth,
+            commandWhitelist, chatRequiresAuth, loginServer, sharedSecret,
+            keepOfflineUuidCompatibility, loadPremiumListFromBackend, PremiumDatabaseConfiguration.disabled());
+    }
+
+    VelocityProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
+                               boolean serverSwitchRequiresAuth, String serverSwitchKickMessage,
+                               boolean autoLoginEnabled, boolean sendOnLogoutEnabled,
+                               String sendOnLogoutTarget, boolean commandsRequireAuth,
+                               Set<String> commandWhitelist, boolean chatRequiresAuth,
+                               String loginServer, String sharedSecret,
+                               boolean keepOfflineUuidCompatibility, boolean loadPremiumListFromBackend,
+                               PremiumDatabaseConfiguration premiumDatabase) {
         this.authServers = authServers;
         this.allServersAreAuthServers = allServersAreAuthServers;
         this.serverSwitchRequiresAuth = serverSwitchRequiresAuth;
@@ -62,6 +78,7 @@ final class VelocityProxyConfiguration {
         this.sharedSecret = sharedSecret;
         this.keepOfflineUuidCompatibility = keepOfflineUuidCompatibility;
         this.loadPremiumListFromBackend = loadPremiumListFromBackend;
+        this.premiumDatabase = premiumDatabase;
     }
 
     static VelocityProxyConfiguration from(SettingsManager settingsManager) {
@@ -79,7 +96,8 @@ final class VelocityProxyConfiguration {
             settingsManager.getProperty(VelocityConfigProperties.LOGIN_SERVER),
             settingsManager.getProperty(VelocityConfigProperties.PROXY_SHARED_SECRET),
             settingsManager.getProperty(VelocityConfigProperties.PREMIUM_KEEP_OFFLINE_UUID_COMPATIBILITY),
-            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_LOAD_LIST_FROM_BACKEND));
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_LOAD_LIST_FROM_BACKEND),
+            readPremiumDatabaseConfiguration(settingsManager));
     }
 
     Set<String> authServers() {
@@ -134,6 +152,10 @@ final class VelocityProxyConfiguration {
         return loadPremiumListFromBackend;
     }
 
+    PremiumDatabaseConfiguration premiumDatabase() {
+        return premiumDatabase;
+    }
+
     boolean isAuthServer(RegisteredServer server) {
         return allServersAreAuthServers || authServers.contains(normalizeServerName(server.getServerInfo().getName()));
     }
@@ -175,5 +197,24 @@ final class VelocityProxyConfiguration {
             .map(VelocityProxyConfiguration::normalizeCommandAlias)
             .filter(s -> !s.isEmpty())
             .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static PremiumDatabaseConfiguration readPremiumDatabaseConfiguration(SettingsManager settingsManager) {
+        return new PremiumDatabaseConfiguration(
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_ENABLED),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_TYPE),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_HOST),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_PORT),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_NAME),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_USERNAME),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_PASSWORD),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_TABLE),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_USERNAME_COLUMN),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_PREMIUM_UUID_COLUMN),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_POOL_SIZE),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_CONNECTION_TIMEOUT),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_USE_SSL),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_VERIFY_CERTIFICATE),
+            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL));
     }
 }

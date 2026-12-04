@@ -1,11 +1,14 @@
 package fr.xephi.authme.bungee.premium;
 
 import com.github.retrooper.packetevents.PacketEvents;
+import fr.xephi.authme.proxy.database.PremiumStatus;
 import net.md_5.bungee.api.ProxyServer;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
 
@@ -17,6 +20,8 @@ public final class BungeePremiumVerificationManager {
     private final Predicate<String> isPendingVerification;
     private final Consumer<String> pendingVerificationFailureHandler;
     private final BooleanSupplier keepOfflineUuidCompatibility;
+    private final BooleanSupplier directDatabaseLookupEnabled;
+    private final Function<String, CompletableFuture<PremiumStatus>> directStatusLookup;
     private final ProxyPremiumLoginVerifier loginVerifier;
     private ProxyPremiumVerificationPacketListener packetListener;
     private boolean registered;
@@ -25,13 +30,17 @@ public final class BungeePremiumVerificationManager {
                                             Predicate<String> requiresVerification,
                                             Predicate<String> isPendingVerification,
                                             Consumer<String> pendingVerificationFailureHandler,
-                                            BooleanSupplier keepOfflineUuidCompatibility) {
+                                            BooleanSupplier keepOfflineUuidCompatibility,
+                                            BooleanSupplier directDatabaseLookupEnabled,
+                                            Function<String, CompletableFuture<PremiumStatus>> directStatusLookup) {
         this.proxyServer = proxyServer;
         this.logger = logger;
         this.requiresVerification = requiresVerification;
         this.isPendingVerification = isPendingVerification;
         this.pendingVerificationFailureHandler = pendingVerificationFailureHandler;
         this.keepOfflineUuidCompatibility = keepOfflineUuidCompatibility;
+        this.directDatabaseLookupEnabled = directDatabaseLookupEnabled;
+        this.directStatusLookup = directStatusLookup;
         this.loginVerifier = new ProxyPremiumLoginVerifier("authme-bungee-premium", this.logger::warning);
     }
 
@@ -52,7 +61,8 @@ public final class BungeePremiumVerificationManager {
             return;
         }
         packetListener = new ProxyPremiumVerificationPacketListener(
-            requiresVerification, isPendingVerification, pendingVerificationFailureHandler, loginVerifier, logger::warning);
+            requiresVerification, isPendingVerification, pendingVerificationFailureHandler,
+            directDatabaseLookupEnabled, directStatusLookup, loginVerifier, logger::warning);
         PacketEvents.getAPI().getEventManager().registerListener(packetListener);
         registered = true;
         logger.info("Registered PacketEvents premium verification on the Bungee proxy");

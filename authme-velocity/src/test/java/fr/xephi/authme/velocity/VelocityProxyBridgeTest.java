@@ -20,6 +20,10 @@ import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.ChannelRegistrar;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.server.ServerInfo;
+import fr.xephi.authme.proxy.database.PremiumDatabaseConfiguration;
+import fr.xephi.authme.proxy.database.PremiumDatabaseService;
+import fr.xephi.authme.proxy.database.PremiumStatus;
+import fr.xephi.authme.proxy.database.ProxyDatabaseType;
 import fr.xephi.authme.velocity.events.AuthMeVelocityLoginEvent;
 import fr.xephi.authme.velocity.events.AuthMeVelocityLogoutEvent;
 import net.kyori.adventure.text.Component;
@@ -39,6 +43,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -106,6 +111,9 @@ class VelocityProxyBridgeTest {
 
     @Mock
     private EventManager eventManager;
+
+    @Mock
+    private PremiumDatabaseService premiumDatabase;
 
     @Captor
     private ArgumentCaptor<byte[]> payloadCaptor;
@@ -659,6 +667,68 @@ class VelocityProxyBridgeTest {
     }
 
     @Test
+    void shouldHoldVelocityPreLoginUntilDirectPremiumDatabaseLookupCompletes() {
+        CompletableFuture<PremiumStatus> lookup = new CompletableFuture<>();
+        given(premiumDatabase.lookup("alice")).willReturn(lookup);
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+        PreLoginEvent event = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+
+        CompletableFuture<Void> login = bridge.onPreLogin(event);
+
+        assertFalse(login.isDone());
+        lookup.complete(PremiumStatus.PREMIUM);
+        login.join();
+        assertEquals(PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString(),
+            event.getResult().toString());
+    }
+
+    @Test
+    void shouldQueryDirectDatabaseAgainForEveryVelocityLogin() {
+        given(premiumDatabase.lookup("alice"))
+            .willReturn(CompletableFuture.completedFuture(PremiumStatus.CRACKED));
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+
+        PreLoginEvent first = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        PreLoginEvent second = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(first).join();
+        bridge.onPreLogin(second).join();
+
+        verify(premiumDatabase, times(2)).lookup("alice");
+        assertTrue(first.getResult().isAllowed());
+        assertTrue(second.getResult().isAllowed());
+    }
+
+    @Test
+    void shouldDenyVelocityLoginWhenDirectDatabaseLookupFails() {
+        CompletableFuture<PremiumStatus> lookup = new CompletableFuture<>();
+        lookup.completeExceptionally(new IllegalStateException("database unavailable"));
+        given(premiumDatabase.lookup("alice")).willReturn(lookup);
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+        PreLoginEvent event = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+
+        bridge.onPreLogin(event).join();
+
+        assertFalse(event.getResult().isAllowed());
+    }
+
+    @Test
+    void shouldDenyVelocityLoginWhenDirectDatabaseLookupCannotStart() {
+        given(premiumDatabase.lookup("alice")).willThrow(new IllegalStateException("database reloading"));
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+        PreLoginEvent event = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+
+        CompletableFuture<Void> login = bridge.onPreLogin(event);
+
+        assertTrue(login.isDone());
+        login.join();
+        assertFalse(event.getResult().isAllowed());
+    }
+
+    @Test
     void shouldDeduplicateChunksAndPreserveNamesLoadedFromCache() throws IOException {
         Files.writeString(tempDirectory.resolve("premium_names.cache"), "Alice\n");
         given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
@@ -767,6 +837,16 @@ class VelocityProxyBridgeTest {
             "Authentication required.", true, false, "", true,
             Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
             true, "", "test-secret", false, loadPremiumListFromBackend);
+    }
+
+    private static VelocityProxyConfiguration createDatabaseConfiguration() {
+        return new VelocityProxyConfiguration(Set.of("lobby"), false, true,
+            "Authentication required.", true, false, "", true,
+            Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
+            true, "", "test-secret", false, true,
+            new PremiumDatabaseConfiguration(true, ProxyDatabaseType.MYSQL, "localhost", 3306,
+                "authme", "authme_proxy", "secret", "authme", "username", "premiumUUID",
+                2, 3_000L, false, true, false));
     }
 
     private static byte[] createAuthMePayload(String typeId, String playerName) {

@@ -10,6 +10,7 @@ import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClientEncryptionResponse;
 import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClientLoginStart;
 import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerEncryptionRequest;
+import fr.xephi.authme.proxy.database.PremiumStatus;
 import io.netty.channel.ChannelPipeline;
 import io.netty.util.ReferenceCountUtil;
 
@@ -21,7 +22,10 @@ import java.security.GeneralSecurityException;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -32,17 +36,23 @@ final class ProxyPremiumVerificationPacketListener extends PacketListenerAbstrac
     private final Predicate<String> requiresVerification;
     private final Predicate<String> isPendingVerification;
     private final Consumer<String> pendingVerificationFailureHandler;
+    private final BooleanSupplier directDatabaseLookupEnabled;
+    private final Function<String, CompletableFuture<PremiumStatus>> directStatusLookup;
     private final ProxyPremiumLoginVerifier loginVerifier;
     private final Consumer<String> warningLogger;
 
     ProxyPremiumVerificationPacketListener(Predicate<String> requiresVerification,
                                            Predicate<String> isPendingVerification,
                                            Consumer<String> pendingVerificationFailureHandler,
+                                           BooleanSupplier directDatabaseLookupEnabled,
+                                           Function<String, CompletableFuture<PremiumStatus>> directStatusLookup,
                                            ProxyPremiumLoginVerifier loginVerifier,
                                            Consumer<String> warningLogger) {
         this.requiresVerification = requiresVerification;
         this.isPendingVerification = isPendingVerification;
         this.pendingVerificationFailureHandler = pendingVerificationFailureHandler;
+        this.directDatabaseLookupEnabled = directDatabaseLookupEnabled;
+        this.directStatusLookup = directStatusLookup;
         this.loginVerifier = loginVerifier;
         this.warningLogger = warningLogger;
     }
@@ -76,21 +86,68 @@ final class ProxyPremiumVerificationPacketListener extends PacketListenerAbstrac
         }
 
         String normalizedName = username.toLowerCase(Locale.ROOT);
+        User user = event.getUser();
+        UUID playerUuid = wrapper.getPlayerUUID().orElse(null);
+        if (directDatabaseLookupEnabled.getAsBoolean()) {
+            event.setCancelled(true);
+            resolveDirectStatus(user, username, normalizedName, playerUuid);
+            return;
+        }
         if (!requiresVerification.test(normalizedName)) {
             return;
         }
         boolean pendingPremiumEnrollment = isPendingVerification.test(normalizedName);
 
-        User user = event.getUser();
-        String connectionKey = connectionKey(user);
-        UUID playerUuid = wrapper.getPlayerUUID().orElse(null);
-
         event.setCancelled(true);
+        beginPremiumVerification(user, normalizedName, playerUuid, pendingPremiumEnrollment);
+    }
+
+    private void resolveDirectStatus(User user, String username, String normalizedName, UUID playerUuid) {
+        CompletableFuture<PremiumStatus> lookup;
+        try {
+            lookup = directStatusLookup.apply(normalizedName);
+            if (lookup == null) {
+                throw new IllegalStateException("Direct premium database lookup returned no future");
+            }
+        } catch (RuntimeException e) {
+            handleDirectLookupFailure(user, normalizedName, e);
+            return;
+        }
+
+        ClientVersion clientVersion = user.getClientVersion();
+        lookup.whenComplete((status, error) -> {
+            if (error != null || status == null) {
+                handleDirectLookupFailure(user, normalizedName,
+                    error == null ? new IllegalStateException("Direct premium database lookup returned no status") : error);
+            } else if (status.requiresOnlineVerification()) {
+                ChannelHelper.runInEventLoop(user.getChannel(), () -> {
+                    try {
+                        beginPremiumVerification(user, normalizedName, playerUuid,
+                            status == PremiumStatus.PENDING_PREMIUM);
+                    } catch (RuntimeException e) {
+                        handleDirectLookupFailure(user, normalizedName, e);
+                    }
+                });
+            } else {
+                resumeLogin(user, username, clientVersion, playerUuid);
+            }
+        });
+    }
+
+    private void beginPremiumVerification(User user, String normalizedName, UUID playerUuid,
+                                          boolean pendingPremiumEnrollment) {
+        String connectionKey = connectionKey(user);
         byte[] verifyToken = loginVerifier.startVerification(
             connectionKey, normalizedName, playerUuid, pendingPremiumEnrollment);
         WrapperLoginServerEncryptionRequest encReq = new WrapperLoginServerEncryptionRequest(
             "", loginVerifier.getPublicKey(), verifyToken, true);
         user.sendPacket(encReq);
+    }
+
+    private void handleDirectLookupFailure(User user, String normalizedName, Throwable error) {
+        warningLogger.accept("Direct premium database lookup failed for '" + normalizedName + "': "
+            + rootCauseMessage(error));
+        closeConnection(user, normalizedName);
     }
 
     private void handleEncryptionResponse(PacketReceiveEvent event) {
@@ -227,6 +284,14 @@ final class ProxyPremiumVerificationPacketListener extends PacketListenerAbstrac
     private static String connectionKey(User user) {
         InetSocketAddress address = user.getAddress();
         return address.getAddress().getHostAddress() + ":" + address.getPort();
+    }
+
+    private static String rootCauseMessage(Throwable throwable) {
+        Throwable root = throwable;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        return root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
     }
 
     private boolean resumeLoginInDecoderContext(User user, WrapperLoginClientLoginStart resumePacket) {

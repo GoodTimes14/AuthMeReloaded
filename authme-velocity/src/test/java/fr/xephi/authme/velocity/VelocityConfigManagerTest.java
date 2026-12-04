@@ -1,5 +1,6 @@
 package fr.xephi.authme.velocity;
 
+import fr.xephi.authme.proxy.database.ProxyDatabaseType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,6 +34,7 @@ class VelocityConfigManagerTest {
         assertFalse(configManager.getConfiguration().sharedSecret().isEmpty());
         assertFalse(configManager.getConfiguration().keepOfflineUuidCompatibility());
         assertTrue(configManager.getConfiguration().loadPremiumListFromBackend());
+        assertFalse(configManager.getConfiguration().premiumDatabase().enabled());
     }
 
     @Test
@@ -95,5 +97,41 @@ premium:
         assertTrue(configuration.isWhitelistedCommand("reg"));
         assertFalse(configuration.isWhitelistedCommand("spawn"));
         assertTrue(configuration.chatRequiresAuth());
+    }
+
+    @Test
+    void shouldLoadDirectPremiumDatabaseSettings() throws IOException {
+        Files.writeString(tempDirectory.resolve("config.yml"), """
+premium:
+  database:
+    enabled: true
+    type: MARIADB
+    host: database.internal
+    port: 3307
+    name: minecraft
+    username: authme_reader
+    password: secret
+    table: authme_accounts
+    usernameColumn: player_name
+    premiumUuidColumn: premium_uuid
+    poolSize: 3
+    connectionTimeoutMillis: 2500
+    useSsl: false
+    verifyCertificate: false
+    allowPublicKeyRetrieval: true
+""");
+
+        var database = new VelocityConfigManager(tempDirectory).getConfiguration().premiumDatabase();
+
+        assertTrue(database.enabled());
+        assertEquals(ProxyDatabaseType.MARIADB, database.type());
+        assertEquals("database.internal", database.host());
+        assertEquals(3307, database.port());
+        assertEquals("authme_accounts", database.table());
+        assertEquals("player_name", database.usernameColumn());
+        assertEquals("premium_uuid", database.premiumUuidColumn());
+        assertEquals(2500L, database.connectionTimeoutMillis());
+        assertFalse(database.useSsl());
+        assertTrue(database.allowPublicKeyRetrieval());
     }
 }

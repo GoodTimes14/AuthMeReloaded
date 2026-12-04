@@ -20,6 +20,10 @@ public final class BungeePremiumOnlineModeHandler {
         }
 
         String normalizedName = username.toLowerCase(Locale.ROOT);
+        enableOnlineModeIfRequired(connection, normalizedName);
+    }
+
+    public void enableOnlineModeIfRequired(PendingConnection connection, String normalizedName) {
         if (requiresVerification.test(normalizedName) && !connection.isOnlineMode()) {
             connection.setOnlineMode(true);
         }

@@ -20,6 +20,8 @@ import com.velocitypowered.api.proxy.messages.ChannelIdentifier;
 import com.velocitypowered.api.proxy.messages.LegacyChannelIdentifier;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
+import fr.xephi.authme.proxy.database.PremiumDatabaseService;
+import fr.xephi.authme.proxy.database.PremiumStatus;
 import fr.xephi.authme.velocity.events.AuthMeVelocityLoginEvent;
 import fr.xephi.authme.velocity.events.AuthMeVelocityLogoutEvent;
 import fr.xephi.authme.velocity.premium.VelocityPremiumVerificationManager;
@@ -41,6 +43,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -68,7 +71,7 @@ final class VelocityProxyBridge {
 
     private final ProxyServer proxyServer;
     private final Logger logger;
-    private VelocityProxyConfiguration configuration;
+    private volatile VelocityProxyConfiguration configuration;
     private final VelocityAuthenticationStore authenticationStore;
     private final Map<String, AtomicInteger> pendingAutoLogins = new ConcurrentHashMap<>();
     private final Set<String> notifiedAuthServers = ConcurrentHashMap.newKeySet();
@@ -78,6 +81,9 @@ final class VelocityProxyBridge {
     // Players with a pending premium verification (ran /premium but not yet confirmed via reconnect)
     private volatile Set<String> pendingPremiumUsernames = ConcurrentHashMap.newKeySet();
     private final VelocityPremiumVerificationManager premiumVerificationManager;
+    private final PremiumDatabaseService premiumDatabase;
+    private final Map<String, PremiumStatus> resolvedPremiumStatuses = new ConcurrentHashMap<>();
+    private final AtomicLong premiumDatabaseGeneration = new AtomicLong();
     private final ScheduledExecutorService retryScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "authme-velocity-retry");
         t.setDaemon(true);
@@ -87,10 +93,18 @@ final class VelocityProxyBridge {
 
     VelocityProxyBridge(ProxyServer proxyServer, Logger logger, VelocityProxyConfiguration configuration,
                         VelocityAuthenticationStore authenticationStore, Path dataDirectory) {
+        this(proxyServer, logger, configuration, authenticationStore, dataDirectory,
+            new PremiumDatabaseService(configuration.premiumDatabase(), "authme-velocity-database"));
+    }
+
+    VelocityProxyBridge(ProxyServer proxyServer, Logger logger, VelocityProxyConfiguration configuration,
+                        VelocityAuthenticationStore authenticationStore, Path dataDirectory,
+                        PremiumDatabaseService premiumDatabase) {
         this.proxyServer = proxyServer;
         this.logger = logger;
         this.configuration = configuration;
         this.authenticationStore = authenticationStore;
+        this.premiumDatabase = premiumDatabase;
         this.premiumVerificationManager =
             new VelocityPremiumVerificationManager(logger,
                 this::requiresPremiumVerification, this::isPendingPremiumVerification,
@@ -147,9 +161,15 @@ final class VelocityProxyBridge {
     }
 
     void reload(VelocityProxyConfiguration configuration) {
-        boolean startBackendListLoading = !this.configuration.loadPremiumListFromBackend()
-            && configuration.loadPremiumListFromBackend();
+        boolean startBackendListLoading = (!this.configuration.loadPremiumListFromBackend()
+            || this.configuration.premiumDatabase().enabled())
+            && configuration.loadPremiumListFromBackend()
+            && !configuration.premiumDatabase().enabled();
+        premiumDatabaseGeneration.incrementAndGet();
+        resolvedPremiumStatuses.clear();
+        premiumDatabase.reload(configuration.premiumDatabase());
         this.configuration = configuration;
+        premiumDatabaseGeneration.incrementAndGet();
         if (cacheFile != null) {
             loadPremiumNamesCache();
         }
@@ -168,14 +188,28 @@ final class VelocityProxyBridge {
     }
 
     private boolean requiresPremiumVerification(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            PremiumStatus status = resolvedPremiumStatuses.get(normalizedName);
+            return status == null || status.requiresOnlineVerification();
+        }
         return premiumUsernames.containsKey(normalizedName) || pendingPremiumUsernames.contains(normalizedName);
     }
 
     private boolean isPendingPremiumVerification(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            return resolvedPremiumStatuses.get(normalizedName) == PremiumStatus.PENDING_PREMIUM;
+        }
         return pendingPremiumUsernames.contains(normalizedName);
     }
 
     private void clearPendingPremiumVerification(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            resolvedPremiumStatuses.remove(normalizedName);
+            premiumVerificationManager.clearVerifiedPremium(normalizedName);
+            logger.warn("Cleared the resolved pending premium status for '{}' after a failed proxy-side premium"
+                + " handshake; the database will be queried again on reconnect", normalizedName);
+            return;
+        }
         if (pendingPremiumUsernames.remove(normalizedName)) {
             premiumVerificationManager.clearVerifiedPremium(normalizedName);
             logger.warn("Cleared pending premium verification for '{}' after a failed proxy-side premium handshake",
@@ -184,6 +218,10 @@ final class VelocityProxyBridge {
     }
 
     void broadcastProxyStartedHandshake() {
+        if (configuration.premiumDatabase().enabled()) {
+            logger.info("Direct premium database lookup is enabled; backend premium list sync is not needed");
+            return;
+        }
         if (!configuration.loadPremiumListFromBackend()) {
             logger.info("Backend premium list loading is disabled; using premium_names.cache only");
             return;
@@ -238,6 +276,8 @@ final class VelocityProxyBridge {
             configuration.keepOfflineUuidCompatibility() ? "enabled" : "disabled");
         logger.info("premium.loadListFromBackend is {}",
             configuration.loadPremiumListFromBackend() ? "enabled" : "disabled");
+        logger.info("premium.database.enabled is {}",
+            configuration.premiumDatabase().enabled() ? "enabled" : "disabled");
 
         if (configuration.sendOnLogoutEnabled() && configuration.sendOnLogoutTarget().isEmpty()) {
             logger.warn("sendOnLogout is enabled but unloggedUserServer is empty; logout redirects will be skipped");
@@ -267,6 +307,12 @@ final class VelocityProxyBridge {
 
         String normalizedName = normalizeName(parsedMessage.playerName());
         String serverName = serverConnection.getServer().getServerInfo().getName();
+
+        if (configuration.premiumDatabase().enabled() && isPremiumStateMessage(parsedMessage.typeId())) {
+            logger.debug("Ignored '{}' from backend '{}' because direct premium database lookup is authoritative",
+                parsedMessage.typeId(), serverName);
+            return;
+        }
 
         if (LOGIN_MESSAGE.equals(parsedMessage.typeId())) {
             if (configuration.isAuthServer(serverConnection.getServer())) {
@@ -467,8 +513,49 @@ final class VelocityProxyBridge {
         }
     }
 
-    void onPreLogin(PreLoginEvent event) {
-        premiumVerificationManager.onPreLogin(event);
+    CompletableFuture<Void> onPreLogin(PreLoginEvent event) {
+        if (!configuration.premiumDatabase().enabled()) {
+            premiumVerificationManager.onPreLogin(event);
+            return CompletableFuture.completedFuture(null);
+        }
+
+        String normalizedName = normalizeName(event.getUsername());
+        long generation = premiumDatabaseGeneration.get();
+        resolvedPremiumStatuses.remove(normalizedName);
+        CompletableFuture<PremiumStatus> lookup;
+        try {
+            lookup = premiumDatabase.lookup(normalizedName);
+        } catch (RuntimeException e) {
+            denyLoginForDatabaseFailure(event, normalizedName, e);
+            return CompletableFuture.completedFuture(null);
+        }
+        return lookup.handle((status, throwable) -> {
+            if (generation != premiumDatabaseGeneration.get()
+                    || !configuration.premiumDatabase().enabled()) {
+                premiumVerificationManager.clearVerifiedPremium(normalizedName);
+                event.setResult(PreLoginEvent.PreLoginComponentResult.denied(Component.text(
+                    "Premium database configuration changed during login; please reconnect.", NamedTextColor.RED)));
+                logger.warn("Denied login for '{}': premium database configuration changed during lookup",
+                    normalizedName);
+                return null;
+            }
+            if (throwable != null || status == null) {
+                denyLoginForDatabaseFailure(event, normalizedName, throwable);
+                return null;
+            }
+
+            resolvedPremiumStatuses.put(normalizedName, status);
+            premiumVerificationManager.onPreLogin(event);
+            return null;
+        });
+    }
+
+    private void denyLoginForDatabaseFailure(PreLoginEvent event, String normalizedName, Throwable throwable) {
+        premiumVerificationManager.clearVerifiedPremium(normalizedName);
+        event.setResult(PreLoginEvent.PreLoginComponentResult.denied(Component.text(
+            "Premium status verification is temporarily unavailable.", NamedTextColor.RED)));
+        logger.warn("Denied login for '{}': premium database lookup failed: {}",
+            normalizedName, throwable == null ? "empty result" : rootCauseMessage(throwable));
     }
 
     void onGameProfileRequest(GameProfileRequestEvent event) {
@@ -550,11 +637,13 @@ final class VelocityProxyBridge {
         }
         authenticationStore.clear(event.getPlayer());
         premiumVerificationManager.clearVerifiedPremium(normalizedName);
+        resolvedPremiumStatuses.remove(normalizedName);
     }
 
     void shutdown() {
         logger.info("Shutting down retry scheduler");
         premiumVerificationManager.shutdown();
+        premiumDatabase.close();
         retryScheduler.shutdownNow();
     }
 
@@ -594,7 +683,9 @@ final class VelocityProxyBridge {
     }
 
     private void sendProxyStartedHandshakeIfPending(RegisteredServer server, ServerConnection triggeringConnection) {
-        if (!configuration.loadPremiumListFromBackend() || !configuration.isAuthServer(server)) {
+        if (configuration.premiumDatabase().enabled()
+                || !configuration.loadPremiumListFromBackend()
+                || !configuration.isAuthServer(server)) {
             return;
         }
         String serverName = server.getServerInfo().getName();
@@ -769,6 +860,22 @@ final class VelocityProxyBridge {
 
     private void removeNamesMissingFromGeneration(long generation) {
         premiumUsernames.entrySet().removeIf(entry -> entry.getValue() < generation);
+    }
+
+    private static boolean isPremiumStateMessage(String typeId) {
+        return PREMIUM_SET_MESSAGE.equals(typeId)
+            || PREMIUM_UNSET_MESSAGE.equals(typeId)
+            || PREMIUM_PENDING_SET_MESSAGE.equals(typeId)
+            || PREMIUM_LIST_MESSAGE.equals(typeId)
+            || PREMIUM_LIST_CHUNK_MESSAGE.equals(typeId);
+    }
+
+    private static String rootCauseMessage(Throwable throwable) {
+        Throwable current = throwable;
+        while (current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
     }
 
     private static String normalizeName(String playerName) {

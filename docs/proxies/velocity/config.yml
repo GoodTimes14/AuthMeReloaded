@@ -1,5 +1,5 @@
 # AUTO-GENERATED FILE! Do not edit this directly
-# File auto-generated on Wed May 13 01:10:04 CEST 2026. See authme-tools/src/test/java/tools/docs/proxies/velocity/config.tpl.yml
+# File auto-generated on Wed Aug 05 11:00:18 CEST 2026. See authme-tools/src/test/java/tools/docs/proxies/velocity/config.tpl.yml
 #
 # Reference configuration for the native AuthMe Velocity proxy plugin.
 # The live file is created in plugins/authmevelocity/config.yml.
@@ -50,4 +50,37 @@ premium:
     keepOfflineUuidCompatibility: false
     # Request and accept the full premium username list from an AuthMe backend.
     # Disable this when premium_names.cache is provisioned directly in the proxy plugin folder.
+    # Ignored while premium.database.enabled is true.
     loadListFromBackend: true
+    database:
+        # Read premium status directly from the AuthMe SQL database before every login.
+        # When enabled, this is authoritative and premium list plugin messages are not used.
+        enabled: false
+        # Database type used by AuthMe on the backend
+        type: MYSQL
+        # Database server hostname
+        host: 127.0.0.1
+        # Database server port
+        port: 3306
+        # Database name
+        name: authme
+        # Read-only database username
+        username: authme_proxy
+        # Read-only database password
+        password: ''
+        # AuthMe account table
+        table: authme
+        # AuthMe username column
+        usernameColumn: username
+        # AuthMe premium UUID column
+        premiumUuidColumn: premiumUUID
+        # Maximum connections in the proxy's read-only database pool
+        poolSize: 2
+        # Maximum time for acquiring a connection and completing a login lookup, in milliseconds
+        connectionTimeoutMillis: 3000
+        # Connect to the database over TLS
+        useSsl: true
+        # Verify the database server certificate (PostgreSQL also verifies the host name)
+        verifyCertificate: true
+        # Allow MySQL or MariaDB RSA public-key retrieval
+        allowPublicKeyRetrieval: false

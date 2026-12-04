@@ -127,7 +127,7 @@ Minecraft login phase — no password prompt is ever shown.
 ## Requirements
 
 ##### Compiling requirements:
->- JDK 17+ for `authme-core`, `authme-tools`, and `authme-spigot-legacy`
+>- JDK 17+ for `authme-core`, `authme-proxy-database`, `authme-tools`, and `authme-spigot-legacy`
 >- JDK 21+ for the full multi-module build (`authme-bungee`, `authme-spigot-1.21`, `authme-paper-common`, `authme-paper`, `authme-folia`, `authme-velocity`)
 >- Maven (3.8.8+)
 >- Git/GitHub (Optional)

@@ -2,6 +2,7 @@ package fr.xephi.authme.bungee;
 
 import ch.jalu.configme.SettingsManager;
 import fr.xephi.authme.bungee.config.BungeeConfigProperties;
+import fr.xephi.authme.proxy.database.PremiumDatabaseConfiguration;
 import net.md_5.bungee.api.config.ServerInfo;
 
 import java.util.Collection;
@@ -25,6 +26,7 @@ final class BungeeProxyConfiguration {
     private final String sharedSecret;
     private final boolean keepOfflineUuidCompatibility;
     private final boolean loadPremiumListFromBackend;
+    private final PremiumDatabaseConfiguration premiumDatabase;
 
     BungeeProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
                              boolean commandsRequireAuth, Set<String> commandWhitelist,
@@ -36,7 +38,7 @@ final class BungeeProxyConfiguration {
         this(authServers, allServersAreAuthServers, commandsRequireAuth, commandWhitelist,
             chatRequiresAuth, serverSwitchRequiresAuth, serverSwitchKickMessage, autoLoginEnabled,
             sendOnLogoutEnabled, sendOnLogoutTarget, loginServer, sharedSecret,
-            keepOfflineUuidCompatibility, true);
+            keepOfflineUuidCompatibility, true, PremiumDatabaseConfiguration.disabled());
     }
 
     BungeeProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
@@ -46,6 +48,20 @@ final class BungeeProxyConfiguration {
                              boolean sendOnLogoutEnabled, String sendOnLogoutTarget,
                              String loginServer, String sharedSecret,
                              boolean keepOfflineUuidCompatibility, boolean loadPremiumListFromBackend) {
+        this(authServers, allServersAreAuthServers, commandsRequireAuth, commandWhitelist,
+            chatRequiresAuth, serverSwitchRequiresAuth, serverSwitchKickMessage, autoLoginEnabled,
+            sendOnLogoutEnabled, sendOnLogoutTarget, loginServer, sharedSecret,
+            keepOfflineUuidCompatibility, loadPremiumListFromBackend, PremiumDatabaseConfiguration.disabled());
+    }
+
+    BungeeProxyConfiguration(Set<String> authServers, boolean allServersAreAuthServers,
+                             boolean commandsRequireAuth, Set<String> commandWhitelist,
+                             boolean chatRequiresAuth, boolean serverSwitchRequiresAuth,
+                             String serverSwitchKickMessage, boolean autoLoginEnabled,
+                             boolean sendOnLogoutEnabled, String sendOnLogoutTarget,
+                             String loginServer, String sharedSecret,
+                             boolean keepOfflineUuidCompatibility, boolean loadPremiumListFromBackend,
+                             PremiumDatabaseConfiguration premiumDatabase) {
         this.authServers = authServers;
         this.allServersAreAuthServers = allServersAreAuthServers;
         this.commandsRequireAuth = commandsRequireAuth;
@@ -60,6 +76,7 @@ final class BungeeProxyConfiguration {
         this.sharedSecret = sharedSecret;
         this.keepOfflineUuidCompatibility = keepOfflineUuidCompatibility;
         this.loadPremiumListFromBackend = loadPremiumListFromBackend;
+        this.premiumDatabase = premiumDatabase;
     }
 
     static BungeeProxyConfiguration from(SettingsManager settingsManager) {
@@ -77,7 +94,8 @@ final class BungeeProxyConfiguration {
             settingsManager.getProperty(BungeeConfigProperties.LOGIN_SERVER),
             settingsManager.getProperty(BungeeConfigProperties.PROXY_SHARED_SECRET),
             settingsManager.getProperty(BungeeConfigProperties.PREMIUM_KEEP_OFFLINE_UUID_COMPATIBILITY),
-            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_LOAD_LIST_FROM_BACKEND));
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_LOAD_LIST_FROM_BACKEND),
+            readPremiumDatabaseConfiguration(settingsManager));
     }
 
     Set<String> authServers() {
@@ -132,6 +150,10 @@ final class BungeeProxyConfiguration {
         return loadPremiumListFromBackend;
     }
 
+    PremiumDatabaseConfiguration premiumDatabase() {
+        return premiumDatabase;
+    }
+
     boolean isAuthServer(ServerInfo serverInfo) {
         return allServersAreAuthServers || authServers.contains(normalizeServerName(serverInfo.getName()));
     }
@@ -177,5 +199,24 @@ final class BungeeProxyConfiguration {
 
     private static String normalizeServerName(String serverName) {
         return serverName.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static PremiumDatabaseConfiguration readPremiumDatabaseConfiguration(SettingsManager settingsManager) {
+        return new PremiumDatabaseConfiguration(
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_ENABLED),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_TYPE),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_HOST),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_PORT),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_NAME),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_USERNAME),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_PASSWORD),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_TABLE),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_USERNAME_COLUMN),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_PREMIUM_UUID_COLUMN),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_POOL_SIZE),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_CONNECTION_TIMEOUT),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_USE_SSL),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_VERIFY_CERTIFICATE),
+            settingsManager.getProperty(BungeeConfigProperties.PREMIUM_DATABASE_ALLOW_PUBLIC_KEY_RETRIEVAL));
     }
 }

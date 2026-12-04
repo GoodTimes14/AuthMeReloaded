@@ -7,6 +7,8 @@ import fr.xephi.authme.bungee.events.AuthMeBungeeLoginEvent;
 import fr.xephi.authme.bungee.events.AuthMeBungeeLogoutEvent;
 import fr.xephi.authme.bungee.premium.BungeePremiumOnlineModeHandler;
 import fr.xephi.authme.bungee.premium.BungeePremiumVerificationManager;
+import fr.xephi.authme.proxy.database.PremiumDatabaseService;
+import fr.xephi.authme.proxy.database.PremiumStatus;
 import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.ProxyServer;
@@ -15,11 +17,12 @@ import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
-import net.md_5.bungee.api.event.PlayerHandshakeEvent;
+import net.md_5.bungee.api.event.PreLoginEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
 import net.md_5.bungee.api.event.ServerConnectEvent;
 import net.md_5.bungee.api.event.ServerSwitchEvent;
 import net.md_5.bungee.api.plugin.Listener;
+import net.md_5.bungee.api.plugin.Plugin;
 import net.md_5.bungee.event.EventHandler;
 import net.md_5.bungee.event.EventPriority;
 
@@ -35,6 +38,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -63,7 +67,7 @@ public final class BungeeProxyBridge implements Listener {
 
     private final ProxyServer proxyServer;
     private final Logger logger;
-    private BungeeProxyConfiguration configuration;
+    private volatile BungeeProxyConfiguration configuration;
     private final BungeeAuthenticationStore authenticationStore;
     private final Map<String, AtomicInteger> pendingAutoLogins = new ConcurrentHashMap<>();
     private final Set<String> notifiedAuthServers = ConcurrentHashMap.newKeySet();
@@ -74,6 +78,13 @@ public final class BungeeProxyBridge implements Listener {
     private volatile Set<String> pendingPremiumUsernames = ConcurrentHashMap.newKeySet();
     private final BungeePremiumOnlineModeHandler premiumOnlineModeHandler;
     private final BungeePremiumVerificationManager premiumVerificationManager;
+    private final Plugin plugin;
+    private final PremiumDatabaseService premiumDatabase;
+    private final Map<String, PremiumStatus> resolvedPremiumStatuses = new ConcurrentHashMap<>();
+    private final Map<String, PremiumStatus> databasePreLoginHandoffs = new ConcurrentHashMap<>();
+    private final Map<String, Long> activeEarlyDatabaseLookups = new ConcurrentHashMap<>();
+    private final AtomicLong earlyDatabaseLookupIds = new AtomicLong();
+    private final AtomicLong premiumDatabaseGeneration = new AtomicLong();
     private final ScheduledExecutorService retryScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "authme-bungee-retry");
         t.setDaemon(true);
@@ -83,16 +94,33 @@ public final class BungeeProxyBridge implements Listener {
 
     BungeeProxyBridge(ProxyServer proxyServer, Logger logger, BungeeProxyConfiguration configuration,
                       BungeeAuthenticationStore authenticationStore, Path dataDirectory) {
+        this(proxyServer, logger, configuration, authenticationStore, dataDirectory, null,
+            new PremiumDatabaseService(configuration.premiumDatabase(), "authme-bungee-database"));
+    }
+
+    BungeeProxyBridge(ProxyServer proxyServer, Logger logger, BungeeProxyConfiguration configuration,
+                      BungeeAuthenticationStore authenticationStore, Path dataDirectory, Plugin plugin) {
+        this(proxyServer, logger, configuration, authenticationStore, dataDirectory, plugin,
+            new PremiumDatabaseService(configuration.premiumDatabase(), "authme-bungee-database"));
+    }
+
+    BungeeProxyBridge(ProxyServer proxyServer, Logger logger, BungeeProxyConfiguration configuration,
+                      BungeeAuthenticationStore authenticationStore, Path dataDirectory,
+                      Plugin plugin, PremiumDatabaseService premiumDatabase) {
         this.proxyServer = proxyServer;
         this.logger = logger;
         this.configuration = configuration;
         this.authenticationStore = authenticationStore;
+        this.plugin = plugin;
+        this.premiumDatabase = premiumDatabase;
         this.premiumOnlineModeHandler = new BungeePremiumOnlineModeHandler(this::requiresPremiumVerification);
         this.premiumVerificationManager =
             new BungeePremiumVerificationManager(proxyServer, logger,
                 this::requiresPremiumVerification, this::isPendingPremiumVerification,
                 this::clearPendingPremiumVerification,
-                () -> this.configuration.keepOfflineUuidCompatibility());
+                () -> this.configuration.keepOfflineUuidCompatibility(),
+                () -> this.configuration.premiumDatabase().enabled(),
+                this::resolvePremiumStatusBeforePreLogin);
         this.cacheFile = dataDirectory != null ? dataDirectory.resolve("premium_names.cache") : null;
         if (cacheFile != null) {
             loadPremiumNamesCache();
@@ -137,9 +165,17 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     void reload(BungeeProxyConfiguration configuration) {
-        boolean startBackendListLoading = !this.configuration.loadPremiumListFromBackend()
-            && configuration.loadPremiumListFromBackend();
+        boolean startBackendListLoading = (!this.configuration.loadPremiumListFromBackend()
+            || this.configuration.premiumDatabase().enabled())
+            && configuration.loadPremiumListFromBackend()
+            && !configuration.premiumDatabase().enabled();
+        premiumDatabaseGeneration.incrementAndGet();
+        resolvedPremiumStatuses.clear();
+        databasePreLoginHandoffs.clear();
+        activeEarlyDatabaseLookups.clear();
+        premiumDatabase.reload(configuration.premiumDatabase());
         this.configuration = configuration;
+        premiumDatabaseGeneration.incrementAndGet();
         premiumVerificationManager.refreshRegistration();
         if (startBackendListLoading) {
             notifiedAuthServers.clear();
@@ -167,6 +203,8 @@ public final class BungeeProxyBridge implements Listener {
             + (configuration.keepOfflineUuidCompatibility() ? "enabled" : "disabled"));
         logger.info("premium.loadListFromBackend is "
             + (configuration.loadPremiumListFromBackend() ? "enabled" : "disabled"));
+        logger.info("premium.database.enabled is "
+            + (configuration.premiumDatabase().enabled() ? "enabled" : "disabled"));
 
         if (configuration.sendOnLogoutEnabled() && configuration.sendOnLogoutTarget().isEmpty()) {
             logger.warning("sendOnLogout is enabled but unloggedUserServer is empty; logout redirects will be skipped");
@@ -181,21 +219,121 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
-    public void onPlayerHandshake(PlayerHandshakeEvent event) {
-        if (!configuration.keepOfflineUuidCompatibility()) {
-            premiumOnlineModeHandler.enableOnlineModeIfRequired(event.getConnection());
+    public void onPreLogin(PreLoginEvent event) {
+        if (!configuration.premiumDatabase().enabled()) {
+            if (!configuration.keepOfflineUuidCompatibility()) {
+                premiumOnlineModeHandler.enableOnlineModeIfRequired(event.getConnection());
+            }
+            return;
+        }
+
+        String username = event.getConnection().getName();
+        if (username == null) {
+            denyLoginForDatabaseFailure(event, "<unknown>",
+                new IllegalStateException("Player name is unavailable during pre-login"));
+            return;
+        }
+        String normalizedName = normalizeName(username);
+        PremiumStatus earlyStatus = databasePreLoginHandoffs.remove(normalizedName);
+        if (earlyStatus != null) {
+            activeEarlyDatabaseLookups.remove(normalizedName);
+            resolvedPremiumStatuses.put(normalizedName, earlyStatus);
+            return;
+        }
+        resolvedPremiumStatuses.remove(normalizedName);
+        if (plugin == null) {
+            denyLoginForDatabaseFailure(event, normalizedName,
+                new IllegalStateException("Bungee plugin owner is unavailable"));
+            return;
+        }
+
+        long generation = premiumDatabaseGeneration.get();
+        event.registerIntent(plugin);
+        try {
+            premiumDatabase.lookup(normalizedName).whenComplete((status, error) -> {
+                try {
+                    if (generation != premiumDatabaseGeneration.get()
+                            || !configuration.premiumDatabase().enabled()) {
+                        denyLoginForDatabaseFailure(event, normalizedName,
+                            new IllegalStateException("Premium database configuration changed during login"));
+                    } else if (error != null) {
+                        denyLoginForDatabaseFailure(event, normalizedName, error);
+                    } else {
+                        resolvedPremiumStatuses.put(normalizedName, status);
+                        if (!configuration.keepOfflineUuidCompatibility()) {
+                            premiumOnlineModeHandler.enableOnlineModeIfRequired(
+                                event.getConnection(), normalizedName);
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    denyLoginForDatabaseFailure(event, normalizedName, e);
+                } finally {
+                    event.completeIntent(plugin);
+                }
+            });
+        } catch (RuntimeException e) {
+            denyLoginForDatabaseFailure(event, normalizedName, e);
+            event.completeIntent(plugin);
         }
     }
 
+    CompletableFuture<PremiumStatus> resolvePremiumStatusBeforePreLogin(String normalizedName) {
+        long generation = premiumDatabaseGeneration.get();
+        long lookupId = earlyDatabaseLookupIds.incrementAndGet();
+        activeEarlyDatabaseLookups.put(normalizedName, lookupId);
+        databasePreLoginHandoffs.remove(normalizedName);
+        resolvedPremiumStatuses.remove(normalizedName);
+        CompletableFuture<PremiumStatus> lookup;
+        try {
+            lookup = premiumDatabase.lookup(normalizedName);
+        } catch (RuntimeException e) {
+            activeEarlyDatabaseLookups.remove(normalizedName, lookupId);
+            return CompletableFuture.failedFuture(e);
+        }
+        CompletableFuture<PremiumStatus> resolution = lookup.thenApply(status -> {
+            if (status == null) {
+                throw new IllegalStateException("Premium database returned no status");
+            }
+            if (generation != premiumDatabaseGeneration.get()
+                    || !configuration.premiumDatabase().enabled()
+                    || !configuration.keepOfflineUuidCompatibility()
+                    || !Long.valueOf(lookupId).equals(activeEarlyDatabaseLookups.get(normalizedName))) {
+                throw new IllegalStateException("Premium database configuration changed during login");
+            }
+            resolvedPremiumStatuses.put(normalizedName, status);
+            databasePreLoginHandoffs.put(normalizedName, status);
+            return status;
+        });
+        return resolution.whenComplete((status, error) -> {
+            if (error != null) {
+                activeEarlyDatabaseLookups.remove(normalizedName, lookupId);
+            }
+        });
+    }
+
     private boolean requiresPremiumVerification(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            PremiumStatus status = resolvedPremiumStatuses.get(normalizedName);
+            return status == null || status.requiresOnlineVerification();
+        }
         return premiumUsernames.containsKey(normalizedName) || pendingPremiumUsernames.contains(normalizedName);
     }
 
     private boolean isPendingPremiumVerification(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            return resolvedPremiumStatuses.get(normalizedName) == PremiumStatus.PENDING_PREMIUM;
+        }
         return pendingPremiumUsernames.contains(normalizedName);
     }
 
     private void clearPendingPremiumVerification(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            resolvedPremiumStatuses.remove(normalizedName);
+            premiumVerificationManager.clearVerifiedPremium(normalizedName);
+            logger.warning("Cleared the resolved pending premium status for '" + normalizedName
+                + "' after a failed proxy-side premium handshake; the database will be queried again on reconnect");
+            return;
+        }
         if (pendingPremiumUsernames.remove(normalizedName)) {
             premiumVerificationManager.clearVerifiedPremium(normalizedName);
             logger.warning("Cleared pending premium verification for '" + normalizedName
@@ -204,6 +342,10 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     void broadcastProxyStartedHandshake() {
+        if (configuration.premiumDatabase().enabled()) {
+            logger.info("Direct premium database lookup is enabled; backend premium list sync is not needed");
+            return;
+        }
         if (!configuration.loadPremiumListFromBackend()) {
             logger.info("Backend premium list loading is disabled; using premium_names.cache only");
             return;
@@ -256,6 +398,12 @@ public final class BungeeProxyBridge implements Listener {
         }
 
         String playerName = normalizeName(parsedMessage.playerName());
+
+        if (configuration.premiumDatabase().enabled() && isPremiumStateMessage(parsedMessage.typeId())) {
+            logger.fine(() -> "Ignored '" + parsedMessage.typeId()
+                + "' because direct premium database lookup is authoritative");
+            return;
+        }
 
         if (LOGIN_MESSAGE.equals(parsedMessage.typeId())) {
             if (configuration.isAuthServer(server.getInfo())) {
@@ -467,11 +615,15 @@ public final class BungeeProxyBridge implements Listener {
         cancelPendingLogin(normalizedName);
         authenticationStore.clear(event.getPlayer());
         premiumVerificationManager.clearVerifiedPremium(normalizedName);
+        resolvedPremiumStatuses.remove(normalizedName);
+        databasePreLoginHandoffs.remove(normalizedName);
+        activeEarlyDatabaseLookups.remove(normalizedName);
     }
 
     void shutdown() {
         proxyServer.unregisterChannel(AUTHME_CHANNEL);
         premiumVerificationManager.shutdown();
+        premiumDatabase.close();
         retryScheduler.shutdownNow();
     }
 
@@ -502,7 +654,9 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     private void sendProxyStartedHandshakeIfPending(ServerInfo server) {
-        if (!configuration.loadPremiumListFromBackend() || !configuration.isAuthServer(server)) {
+        if (configuration.premiumDatabase().enabled()
+                || !configuration.loadPremiumListFromBackend()
+                || !configuration.isAuthServer(server)) {
             return;
         }
         String serverName = server.getName();
@@ -660,6 +814,34 @@ public final class BungeeProxyBridge implements Listener {
 
     private void removeNamesMissingFromGeneration(long generation) {
         premiumUsernames.entrySet().removeIf(entry -> entry.getValue() < generation);
+    }
+
+    private void denyLoginForDatabaseFailure(PreLoginEvent event, String normalizedName, Throwable error) {
+        resolvedPremiumStatuses.remove(normalizedName);
+        databasePreLoginHandoffs.remove(normalizedName);
+        activeEarlyDatabaseLookups.remove(normalizedName);
+        TextComponent reason = new TextComponent("Premium status verification is temporarily unavailable.");
+        reason.setColor(ChatColor.RED);
+        event.setReason(reason);
+        event.setCancelled(true);
+        logger.warning("Denied login for '" + normalizedName + "' because its premium status could not be queried: "
+            + rootCauseMessage(error));
+    }
+
+    private static boolean isPremiumStateMessage(String typeId) {
+        return PREMIUM_SET_MESSAGE.equals(typeId)
+            || PREMIUM_UNSET_MESSAGE.equals(typeId)
+            || PREMIUM_PENDING_SET_MESSAGE.equals(typeId)
+            || PREMIUM_LIST_MESSAGE.equals(typeId)
+            || PREMIUM_LIST_CHUNK_MESSAGE.equals(typeId);
+    }
+
+    private static String rootCauseMessage(Throwable throwable) {
+        Throwable root = throwable;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        return root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
     }
 
     private static String normalizeName(String playerName) {

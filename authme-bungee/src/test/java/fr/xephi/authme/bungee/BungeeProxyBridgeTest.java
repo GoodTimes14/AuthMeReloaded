@@ -4,18 +4,24 @@ import com.google.common.io.ByteArrayDataOutput;
 import com.google.common.io.ByteStreams;
 import fr.xephi.authme.bungee.events.AuthMeBungeeLoginEvent;
 import fr.xephi.authme.bungee.events.AuthMeBungeeLogoutEvent;
+import fr.xephi.authme.proxy.database.PremiumDatabaseConfiguration;
+import fr.xephi.authme.proxy.database.PremiumDatabaseService;
+import fr.xephi.authme.proxy.database.PremiumStatus;
+import fr.xephi.authme.proxy.database.ProxyDatabaseType;
 import net.md_5.bungee.api.ProxyServer;
+import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.config.ServerInfo;
 import net.md_5.bungee.api.connection.PendingConnection;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
-import net.md_5.bungee.api.event.PlayerHandshakeEvent;
+import net.md_5.bungee.api.event.PreLoginEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
 import net.md_5.bungee.api.event.ServerConnectEvent;
 import net.md_5.bungee.api.event.ServerSwitchEvent;
 import net.md_5.bungee.api.plugin.PluginManager;
+import net.md_5.bungee.api.plugin.Plugin;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -33,6 +39,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -93,13 +100,19 @@ class BungeeProxyBridgeTest {
     private ServerConnectEvent serverConnectEvent;
 
     @Mock
-    private PlayerHandshakeEvent playerHandshakeEvent;
+    private PreLoginEvent preLoginEvent;
 
     @Mock
     private PendingConnection pendingConnection;
 
     @Mock
     private PluginManager pluginManager;
+
+    @Mock
+    private Plugin plugin;
+
+    @Mock
+    private PremiumDatabaseService premiumDatabase;
 
     @Captor
     private ArgumentCaptor<byte[]> payloadCaptor;
@@ -478,15 +491,106 @@ class BungeeProxyBridgeTest {
         given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
         given(pluginMessageEvent.getSender()).willReturn(sourceServer);
         given(pluginMessageEvent.getData()).willReturn(createAuthMePayload("premium.set", "Alice"));
-        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
         given(pendingConnection.getName()).willReturn("Alice");
         given(pendingConnection.isOnlineMode()).willReturn(false);
 
         BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(), new BungeeAuthenticationStore(), null);
         bridge.onPluginMessage(pluginMessageEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPreLogin(preLoginEvent);
 
         verify(pendingConnection).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldHoldPreLoginUntilDirectPremiumDatabaseLookupCompletes() {
+        CompletableFuture<PremiumStatus> lookup = new CompletableFuture<>();
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+        given(pendingConnection.isOnlineMode()).willReturn(false);
+        given(premiumDatabase.lookup("alice")).willReturn(lookup);
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPreLogin(preLoginEvent);
+
+        verify(preLoginEvent).registerIntent(plugin);
+        verify(preLoginEvent, never()).completeIntent(plugin);
+        verify(pendingConnection, never()).setOnlineMode(true);
+
+        lookup.complete(PremiumStatus.PREMIUM);
+
+        verify(pendingConnection).setOnlineMode(true);
+        verify(preLoginEvent).completeIntent(plugin);
+    }
+
+    @Test
+    void shouldReuseEarlyDirectLookupAtPreLoginForOfflineUuidCompatibility() {
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+        given(premiumDatabase.lookup("alice"))
+            .willReturn(CompletableFuture.completedFuture(PremiumStatus.CRACKED));
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger,
+            createDatabaseConfiguration(true), new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        assertEquals(PremiumStatus.CRACKED, bridge.resolvePremiumStatusBeforePreLogin("alice").join());
+        bridge.onPreLogin(preLoginEvent);
+
+        verify(premiumDatabase).lookup("alice");
+        verify(preLoginEvent, never()).registerIntent(plugin);
+        verify(pendingConnection, never()).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldQueryDirectDatabaseAgainForEveryBungeeLogin() {
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+        given(premiumDatabase.lookup("alice"))
+            .willReturn(CompletableFuture.completedFuture(PremiumStatus.CRACKED));
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPreLogin(preLoginEvent);
+        bridge.onPreLogin(preLoginEvent);
+
+        verify(premiumDatabase, times(2)).lookup("alice");
+        verify(preLoginEvent, times(2)).registerIntent(plugin);
+        verify(preLoginEvent, times(2)).completeIntent(plugin);
+        verify(pendingConnection, never()).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldDenyBungeeLoginWhenDirectDatabaseLookupFails() {
+        CompletableFuture<PremiumStatus> lookup = new CompletableFuture<>();
+        lookup.completeExceptionally(new IllegalStateException("database unavailable"));
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+        given(premiumDatabase.lookup("alice")).willReturn(lookup);
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPreLogin(preLoginEvent);
+
+        verify(preLoginEvent).setCancelled(true);
+        verify(preLoginEvent).setReason(any(TextComponent.class));
+        verify(preLoginEvent).completeIntent(plugin);
+        verify(pendingConnection, never()).setOnlineMode(true);
+    }
+
+    @Test
+    void shouldReleaseAndDenyBungeeLoginWhenDirectDatabaseLookupCannotStart() {
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+        given(premiumDatabase.lookup("alice")).willThrow(new IllegalStateException("database reloading"));
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPreLogin(preLoginEvent);
+
+        verify(preLoginEvent).registerIntent(plugin);
+        verify(preLoginEvent).setCancelled(true);
+        verify(preLoginEvent).completeIntent(plugin);
+        verify(pendingConnection, never()).setOnlineMode(true);
     }
 
     @Test
@@ -497,13 +601,13 @@ class BungeeProxyBridgeTest {
         given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Alice"));
         given(sourceServer.getInfo()).willReturn(authServerInfo);
         given(authServerInfo.getName()).willReturn("lobby");
-        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
         given(pendingConnection.getName()).willReturn("Alice");
         given(pendingConnection.isOnlineMode()).willReturn(false);
 
         BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(), new BungeeAuthenticationStore(), null);
         bridge.onPluginMessage(pluginMessageEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPreLogin(preLoginEvent);
 
         verify(pendingConnection).setOnlineMode(true);
     }
@@ -517,15 +621,15 @@ class BungeeProxyBridgeTest {
         given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, false, "Bob,bob,BOB"));
         given(sourceServer.getInfo()).willReturn(authServerInfo);
         given(authServerInfo.getName()).willReturn("lobby");
-        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
         given(pendingConnection.getName()).willReturn("Alice", "Bob");
         given(pendingConnection.isOnlineMode()).willReturn(false);
 
         BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(),
             new BungeeAuthenticationStore(), tempDirectory);
         bridge.onPluginMessage(pluginMessageEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPreLogin(preLoginEvent);
+        bridge.onPreLogin(preLoginEvent);
 
         verify(pendingConnection, times(2)).setOnlineMode(true);
     }
@@ -539,16 +643,16 @@ class BungeeProxyBridgeTest {
         given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Bob,Charlie"));
         given(sourceServer.getInfo()).willReturn(authServerInfo);
         given(authServerInfo.getName()).willReturn("lobby");
-        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
         given(pendingConnection.getName()).willReturn("Alice", "Bob", "Charlie");
         given(pendingConnection.isOnlineMode()).willReturn(false);
 
         BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(),
             new BungeeAuthenticationStore(), tempDirectory);
         bridge.onPluginMessage(pluginMessageEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPreLogin(preLoginEvent);
+        bridge.onPreLogin(preLoginEvent);
+        bridge.onPreLogin(preLoginEvent);
 
         verify(pendingConnection, times(2)).setOnlineMode(true);
     }
@@ -559,13 +663,13 @@ class BungeeProxyBridgeTest {
         given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
         given(pluginMessageEvent.getSender()).willReturn(sourceServer);
         given(pluginMessageEvent.getData()).willReturn(createChunkPayload(0, true, "Alice"));
-        given(playerHandshakeEvent.getConnection()).willReturn(pendingConnection);
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
         given(pendingConnection.getName()).willReturn("Alice");
 
         BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createConfiguration(false),
             new BungeeAuthenticationStore(), null);
         bridge.onPluginMessage(pluginMessageEvent);
-        bridge.onPlayerHandshake(playerHandshakeEvent);
+        bridge.onPreLogin(preLoginEvent);
 
         verify(pendingConnection, never()).setOnlineMode(true);
     }
@@ -658,6 +762,21 @@ class BungeeProxyBridgeTest {
             Set.of("lobby"), false, true, Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
             true, true, "Authentication required.", true, false, "", "", "test-secret", false,
             loadPremiumListFromBackend);
+    }
+
+    private static BungeeProxyConfiguration createDatabaseConfiguration() {
+        return createDatabaseConfiguration(false);
+    }
+
+    private static BungeeProxyConfiguration createDatabaseConfiguration(boolean keepOfflineUuidCompatibility) {
+        return new BungeeProxyConfiguration(
+            Set.of("lobby"), false, true,
+            Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
+            true, true, "Authentication required.", true, false, "", "", "test-secret",
+            keepOfflineUuidCompatibility, true,
+            new PremiumDatabaseConfiguration(true, ProxyDatabaseType.MYSQL, "localhost", 3306,
+                "authme", "authme_proxy", "secret", "authme", "username", "premiumUUID",
+                2, 3_000L, false, true, false));
     }
 
     private static byte[] createAuthMePayload(String typeId, String playerName) {
