@@ -12,6 +12,7 @@ import com.velocitypowered.api.event.player.GameProfileRequestEvent;
 import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.player.configuration.PlayerEnterConfigurationEvent;
 import com.velocitypowered.api.event.player.configuration.PlayerEnteredConfigurationEvent;
 import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
@@ -74,6 +75,11 @@ public final class AuthMeVelocityPlugin extends AbstractAuthMeVelocityPlugin {
     }
 
     @Subscribe
+    public void onPlayerEnterConfiguration(PlayerEnterConfigurationEvent event) {
+        proxyBridge.onPlayerEnterConfiguration(event);
+    }
+
+    @Subscribe
     public void onPlayerEnteredConfiguration(PlayerEnteredConfigurationEvent event) {
         proxyBridge.onPlayerEnteredConfiguration(event);
     }
@@ -83,7 +89,7 @@ public final class AuthMeVelocityPlugin extends AbstractAuthMeVelocityPlugin {
         proxyBridge.onServerConnected(event);
     }
 
-    @Subscribe
+    @Subscribe(priority = Short.MIN_VALUE)
     public void onServerPreConnect(ServerPreConnectEvent event) {
         proxyBridge.onServerPreConnect(event);
     }

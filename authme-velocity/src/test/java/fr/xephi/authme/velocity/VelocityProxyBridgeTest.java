@@ -11,6 +11,7 @@ import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.player.configuration.PlayerEnterConfigurationEvent;
 import com.velocitypowered.api.event.player.configuration.PlayerEnteredConfigurationEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
@@ -191,6 +192,33 @@ class VelocityProxyBridgeTest {
     }
 
     @Test
+    void shouldKeepSessionWhenDuplicateConnectionWithSameNameDisconnects() {
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData()).willReturn(createAuthMePayload("login", "Alice"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(player.getUsername()).willReturn("Alice");
+        given(player.getCurrentServer()).willReturn(Optional.of(currentServer));
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+        given(currentServer.getServer()).willReturn(authServer);
+        given(currentServer.sendPluginMessage(eq(VelocityProxyBridge.AUTHME_CHANNEL), any(byte[].class)))
+            .willReturn(true);
+        Player duplicate = mock(Player.class);
+        given(duplicate.getUsername()).willReturn("Alice");
+        given(proxyServer.getPlayer("Alice")).willReturn(Optional.of(player));
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), new VelocityAuthenticationStore(), null);
+        bridge.onPluginMessage(pluginMessageEvent);
+        bridge.onDisconnect(new DisconnectEvent(duplicate, DisconnectEvent.LoginStatus.PRE_SERVER_JOIN));
+        bridge.onServerConnected(new ServerConnectedEvent(player, authServer, null));
+
+        verify(currentServer, times(2)).sendPluginMessage(eq(VelocityProxyBridge.AUTHME_CHANNEL), payloadCaptor.capture());
+        assertPerformLoginPayload(payloadCaptor.getValue(), "alice", "test-secret");
+    }
+
+    @Test
     void shouldDropSessionWhenPlayerDisconnects() {
         given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
         given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
@@ -351,6 +379,39 @@ class VelocityProxyBridgeTest {
     }
 
     @Test
+    void shouldDenySwitchRedirectedAwayFromAuthServerForUnauthenticatedPlayer() {
+        given(player.getUsername()).willReturn("Alice");
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+        given(player.getCurrentServer()).willReturn(Optional.of(currentServer));
+        given(nonAuthServer.getServerInfo()).willReturn(nonAuthServerInfo);
+        given(nonAuthServerInfo.getName()).willReturn("survival");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), new VelocityAuthenticationStore(), null);
+        ServerPreConnectEvent event = new ServerPreConnectEvent(player, authServer, authServer);
+        event.setResult(ServerPreConnectEvent.ServerResult.allowed(nonAuthServer));
+
+        bridge.onServerPreConnect(event);
+
+        assertFalse(event.getResult().isAllowed());
+    }
+
+    @Test
+    void shouldAllowSwitchRedirectedToAuthServerForUnauthenticatedPlayer() {
+        given(player.getUsername()).willReturn("Alice");
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), new VelocityAuthenticationStore(), null);
+        ServerPreConnectEvent event = new ServerPreConnectEvent(player, nonAuthServer);
+        event.setResult(ServerPreConnectEvent.ServerResult.allowed(authServer));
+
+        bridge.onServerPreConnect(event);
+
+        assertTrue(event.getResult().isAllowed());
+    }
+
+    @Test
     void shouldDisconnectPlayerOnInitialJoinToNonAuthServerWhenSwitchRequiresAuth() {
         given(player.getUsername()).willReturn("Alice");
         given(player.getCurrentServer()).willReturn(Optional.empty());
@@ -472,6 +533,36 @@ class VelocityProxyBridgeTest {
 
         VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), store, null);
         bridge.onPlayerEnteredConfiguration(new PlayerEnteredConfigurationEvent(player, currentServer));
+
+        verify(currentServer, never()).sendPluginMessage(any(), any(byte[].class));
+    }
+
+    @Test
+    void shouldSendConfigPhaseAutoLoginWhenEnteringNonAuthServerOnServerSwitch() {
+        given(player.getUsername()).willReturn("Alice");
+        given(currentServer.getServer()).willReturn(nonAuthServer);
+        given(nonAuthServer.getServerInfo()).willReturn(nonAuthServerInfo);
+        given(nonAuthServerInfo.getName()).willReturn("survival");
+        given(currentServer.sendPluginMessage(eq(VelocityProxyBridge.AUTHME_CHANNEL), any(byte[].class)))
+            .willReturn(true);
+
+        VelocityAuthenticationStore store = new VelocityAuthenticationStore();
+        store.markAuthenticated("alice");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), store, null);
+        bridge.onPlayerEnterConfiguration(new PlayerEnterConfigurationEvent(player, currentServer));
+
+        verify(currentServer).sendPluginMessage(eq(VelocityProxyBridge.AUTHME_CHANNEL), payloadCaptor.capture());
+        assertPerformLoginPayload(payloadCaptor.getValue(), "alice", "test-secret");
+    }
+
+    @Test
+    void shouldNotSendConfigPhaseAutoLoginWhenEnteredConfigurationWithoutServerConnection() {
+        VelocityAuthenticationStore store = new VelocityAuthenticationStore();
+        store.markAuthenticated("alice");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), store, null);
+        bridge.onPlayerEnteredConfiguration(new PlayerEnteredConfigurationEvent(player, null));
 
         verify(currentServer, never()).sendPluginMessage(any(), any(byte[].class));
     }
@@ -819,6 +910,58 @@ class VelocityProxyBridgeTest {
         bridge.onPreLogin(event);
 
         assertTrue(event.getResult().isAllowed());
+    }
+
+    @Test
+    void shouldDiscardPremiumListWithMissingChunk() {
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData())
+            .willReturn(createChunkPayload(0, true, "Alice"), createChunkPayload(0, false, "Bob"),
+                createChunkPayload(2, true, "Carol"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), new VelocityAuthenticationStore(), null);
+        bridge.onPluginMessage(pluginMessageEvent);
+        bridge.onPluginMessage(pluginMessageEvent);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        PreLoginEvent aliceLogin = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(aliceLogin);
+        PreLoginEvent carolLogin = new PreLoginEvent(mock(InboundConnection.class), "Carol", null);
+        bridge.onPreLogin(carolLogin);
+
+        assertEquals(PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString(), aliceLogin.getResult().toString());
+        assertEquals(PreLoginEvent.PreLoginComponentResult.allowed().toString(), carolLogin.getResult().toString());
+    }
+
+    @Test
+    void shouldCancelPendingPremiumVerificationWhenForcedOnlineLoginNeverCompletes() {
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData()).willReturn(createAuthMePayload("premium.pending.set", "Alice"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createConfiguration(), new VelocityAuthenticationStore(), null);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        PreLoginEvent firstAttempt = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(firstAttempt);
+        // Mojang rejected the unlicensed client; Velocity fires no event for that, the player just reconnects
+        PreLoginEvent secondAttempt = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(secondAttempt);
+        PreLoginEvent thirdAttempt = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(thirdAttempt);
+
+        assertEquals(PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString(), firstAttempt.getResult().toString());
+        assertEquals(PreLoginEvent.PreLoginComponentResult.allowed().toString(), secondAttempt.getResult().toString());
+        assertEquals(PreLoginEvent.PreLoginComponentResult.allowed().toString(), thirdAttempt.getResult().toString());
     }
 
     private static byte[] createChunkPayload(int seq, boolean last, String csv) {

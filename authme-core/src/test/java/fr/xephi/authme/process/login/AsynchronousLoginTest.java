@@ -1,10 +1,7 @@
 package fr.xephi.authme.process.login;
 
-import org.mockito.quality.Strictness;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.junit.jupiter.api.extension.ExtendWith;
 import fr.xephi.authme.TestHelper;
+import fr.xephi.authme.data.TempbanManager;
 import fr.xephi.authme.data.auth.PlayerAuth;
 import fr.xephi.authme.data.auth.PlayerCache;
 import fr.xephi.authme.data.captcha.LoginCaptchaManager;
@@ -21,31 +18,33 @@ import fr.xephi.authme.platform.DialogInputSpec;
 import fr.xephi.authme.platform.DialogWindowSpec;
 import fr.xephi.authme.security.PasswordSecurity;
 import fr.xephi.authme.service.BukkitService;
-import fr.xephi.authme.service.CommonService;
 import fr.xephi.authme.service.CancellableTask;
+import fr.xephi.authme.service.CommonService;
 import fr.xephi.authme.service.DialogStateService;
 import fr.xephi.authme.service.DialogWindowService;
 import fr.xephi.authme.service.SessionService;
 import fr.xephi.authme.service.bungeecord.BungeeSender;
-import fr.xephi.authme.settings.properties.RegistrationSettings;
-import fr.xephi.authme.data.TempbanManager;
 import fr.xephi.authme.settings.properties.DatabaseSettings;
+import fr.xephi.authme.settings.properties.EmailSettings;
 import fr.xephi.authme.settings.properties.HooksSettings;
 import fr.xephi.authme.settings.properties.PluginSettings;
+import fr.xephi.authme.settings.properties.RegistrationSettings;
 import fr.xephi.authme.settings.properties.RestrictionSettings;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.Answer;
 
 import java.util.Arrays;
 import java.util.List;
 
-import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.equalTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -54,16 +53,15 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.only;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.only;
 
 /**
  * Test for {@link AsynchronousLogin}.
  */
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.WARN)
-public class AsynchronousLoginTest {
+class AsynchronousLoginTest {
 
     @InjectMocks
     @Spy
@@ -97,12 +95,12 @@ public class AsynchronousLoginTest {
     private DialogStateService dialogStateService;
 
     @BeforeAll
-    public static void initLogger() {
+    static void initLogger() {
         TestHelper.setupLogger();
     }
 
     @Test
-    public void shouldNotForceLoginAlreadyLoggedInPlayer() {
+    void shouldNotForceLoginAlreadyLoggedInPlayer() {
         // given
         String name = "bobby";
         Player player = mockPlayer(name);
@@ -118,7 +116,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldNotForceLoginNonExistentUser() {
+    void shouldNotForceLoginNonExistentUser() {
         // given
         String name = "oscar";
         Player player = mockPlayer(name);
@@ -135,7 +133,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldNotForceLoginInactiveUser() {
+    void shouldNotForceLoginInactiveUser() {
         // given
         String name = "oscar";
         Player player = mockPlayer(name);
@@ -156,7 +154,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldNotForceLoginUserWithAlreadyOnlineIp() {
+    void shouldNotForceLoginUserWithAlreadyOnlineIp() {
         // given
         String name = "oscar";
         String ip = "1.1.1.245";
@@ -179,7 +177,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldNotForceLoginForCanceledEvent() {
+    void shouldNotForceLoginForCanceledEvent() {
         // given
         String name = "oscar";
         String ip = "1.1.1.245";
@@ -205,11 +203,10 @@ public class AsynchronousLoginTest {
         verify(asynchronousLogin).hasReachedMaxLoggedInPlayersForIp(player, ip);
     }
 
-
     @Test
-    public void shouldPassMaxLoginPerIpCheck() {
+    void shouldPassMaxLoginPerIpCheck() {
         // given
-        Player player = mockPlayer("Carl");
+        Player player = mock(Player.class);
         given(commonService.getProperty(RestrictionSettings.MAX_LOGIN_PER_IP)).willReturn(2);
         given(commonService.hasPermission(player, PlayerStatePermission.ALLOW_MULTIPLE_ACCOUNTS)).willReturn(false);
         mockOnlinePlayersInBukkitService("1.1.1.1");
@@ -224,7 +221,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldSkipIpCheckForZeroThreshold() {
+    void shouldSkipIpCheckForZeroThreshold() {
         // given
         Player player = mock(Player.class);
         given(commonService.getProperty(RestrictionSettings.MAX_LOGIN_PER_IP)).willReturn(0);
@@ -238,7 +235,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldSkipIpCheckForPlayerWithMultipleAccountsPermission() {
+    void shouldSkipIpCheckForPlayerWithMultipleAccountsPermission() {
         // given
         Player player = mock(Player.class);
         given(commonService.getProperty(RestrictionSettings.MAX_LOGIN_PER_IP)).willReturn(1);
@@ -254,9 +251,9 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldFailIpCheckForIpWithTooManyPlayersOnline() {
+    void shouldFailIpCheckForIpWithTooManyPlayersOnline() {
         // given
-        Player player = mockPlayer("Ian");
+        Player player = mock(Player.class);
         given(commonService.getProperty(RestrictionSettings.MAX_LOGIN_PER_IP)).willReturn(2);
         given(commonService.hasPermission(player, PlayerStatePermission.ALLOW_MULTIPLE_ACCOUNTS)).willReturn(false);
         mockOnlinePlayersInBukkitService("2.2.2.2");
@@ -271,7 +268,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldShowTotpDialogAfterSuccessfulPasswordCheckWhenDialogsAreEnabled() {
+    void shouldShowTotpDialogAfterSuccessfulPasswordCheckWhenDialogsAreEnabled() {
         // given
         Player player = mockPlayer("bobby");
         TestHelper.mockIpAddressToPlayer(player, "203.0.113.5");
@@ -284,7 +281,7 @@ public class AsynchronousLoginTest {
         given(commonService.getProperty(PluginSettings.USE_ASYNC_TASKS)).willReturn(false);
         given(loginCaptchaManager.isCaptchaRequired("bobby")).willReturn(false);
         given(passwordSecurity.comparePassword("hunter2", auth.getPassword(), "bobby")).willReturn(true);
-        given(limboService.getLimboPlayer("bobby")).willReturn(limboPlayer);
+        given(limboService.getLimboPlayer(player)).willReturn(limboPlayer);
         given(commonService.getProperty(RegistrationSettings.USE_DIALOG_UI)).willReturn(true);
         given(dialogAdapter.isDialogSupported()).willReturn(true);
         given(player.isOnline()).willReturn(true);
@@ -305,7 +302,7 @@ public class AsynchronousLoginTest {
     }
 
     @Test
-    public void shouldNotShowTotpDialogWhenDialogsAreDisabled() {
+    void shouldNotShowTotpDialogWhenDialogsAreDisabled() {
         // given
         Player player = mockPlayer("bobby");
         TestHelper.mockIpAddressToPlayer(player, "203.0.113.5");
@@ -318,7 +315,7 @@ public class AsynchronousLoginTest {
         given(commonService.getProperty(PluginSettings.USE_ASYNC_TASKS)).willReturn(false);
         given(loginCaptchaManager.isCaptchaRequired("bobby")).willReturn(false);
         given(passwordSecurity.comparePassword("hunter2", auth.getPassword(), "bobby")).willReturn(true);
-        given(limboService.getLimboPlayer("bobby")).willReturn(limboPlayer);
+        given(limboService.getLimboPlayer(player)).willReturn(limboPlayer);
         given(commonService.getProperty(RegistrationSettings.USE_DIALOG_UI)).willReturn(false);
         given(commonService.getProperty(RegistrationSettings.USE_PREJOIN_DIALOG_UI)).willReturn(false);
 
@@ -329,6 +326,50 @@ public class AsynchronousLoginTest {
         verify(limboService).resetMessageTask(player, LimboMessageType.TOTP_CODE);
         verify(limboPlayer).setState(LimboPlayerState.TOTP_REQUIRED);
         verify(dialogAdapter, never()).showTotpDialog(eq(player), any(DialogWindowSpec.class));
+    }
+
+    @Test
+    void shouldNotLogInTotpPlayerBeforeLimboIsCreated() {
+        // given
+        Player player = mockPlayer("bobby");
+        TestHelper.mockIpAddressToPlayer(player, "203.0.113.5");
+        PlayerAuth auth = PlayerAuth.builder().name("bobby").totpKey("secret").build();
+        given(playerCache.isAuthenticated("bobby")).willReturn(false);
+        given(dataSource.getAuth("bobby")).willReturn(auth);
+        given(commonService.getProperty(DatabaseSettings.MYSQL_COL_GROUP)).willReturn("");
+        given(commonService.getProperty(RestrictionSettings.MAX_LOGIN_PER_IP)).willReturn(0);
+        given(commonService.getProperty(PluginSettings.USE_ASYNC_TASKS)).willReturn(false);
+        given(loginCaptchaManager.isCaptchaRequired("bobby")).willReturn(false);
+        given(passwordSecurity.comparePassword("hunter2", auth.getPassword(), "bobby")).willReturn(true);
+        given(limboService.getLimboPlayer(player)).willReturn(null);
+
+        // when
+        asynchronousLogin.login(player, "hunter2");
+
+        // then
+        verify(commonService).send(player, MessageKey.LOGIN_MESSAGE);
+        verify(asynchronousLogin, never()).performLogin(player, auth);
+    }
+
+    @Test
+    void shouldRevertLoginWhenPlayerQuitDuringLoginProcess() {
+        // given
+        Player player = mockPlayer("bobby");
+        TestHelper.mockIpAddressToPlayer(player, "203.0.113.5");
+        PlayerAuth auth = PlayerAuth.builder().name("bobby").build();
+        given(player.isOnline()).willReturn(true, false);
+        given(commonService.getProperty(RestrictionSettings.DISPLAY_OTHER_ACCOUNTS)).willReturn(false);
+        given(commonService.getProperty(EmailSettings.RECALL_PLAYERS)).willReturn(false);
+
+        // when
+        asynchronousLogin.performLogin(player, auth);
+
+        // then
+        verify(playerCache).updatePlayer(auth);
+        verify(playerCache).removePlayer("bobby");
+        verify(dataSource).setUnlogged("bobby");
+        verify(sessionService).revokeSession("bobby");
+        verify(bungeeSender, never()).isEnabled();
     }
 
     private static Player mockPlayer(String name) {
@@ -383,7 +424,4 @@ public class AsynchronousLoginTest {
         List<Player> onlinePlayers = Arrays.asList(primaryOnline, primaryOffline, extraSameIpOnline, otherIpPlayer);
         given(bukkitService.getOnlinePlayers()).willReturn(onlinePlayers);
     }
-
 }
-
-

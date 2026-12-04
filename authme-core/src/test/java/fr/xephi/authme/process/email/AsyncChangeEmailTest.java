@@ -1,9 +1,5 @@
 package fr.xephi.authme.process.email;
 
-import org.mockito.quality.Strictness;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.junit.jupiter.api.extension.ExtendWith;
 import fr.xephi.authme.TestHelper;
 import fr.xephi.authme.data.auth.PlayerAuth;
 import fr.xephi.authme.data.auth.PlayerCache;
@@ -19,8 +15,10 @@ import fr.xephi.authme.service.bungeecord.BungeeSender;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.function.Function;
 
@@ -36,8 +34,7 @@ import static org.mockito.Mockito.when;
  * Test for {@link AsyncChangeEmail}.
  */
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.WARN)
-public class AsyncChangeEmailTest {
+class AsyncChangeEmailTest {
 
     @InjectMocks
     private AsyncChangeEmail process;
@@ -70,12 +67,12 @@ public class AsyncChangeEmailTest {
     private PendingEmailVerificationCache pendingEmailVerificationCache;
 
     @BeforeAll
-    public static void setUp() {
+    static void setUp() {
         TestHelper.setupLogger();
     }
 
     @Test
-    public void shouldChangeEmail() {
+    void shouldChangeEmail() {
         // given
         String newEmail = "new@mail.tld";
         given(player.getName()).willReturn("Bobby");
@@ -94,12 +91,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource).updateEmail(auth);
-        verify(playerCache).updatePlayer(auth);
+        verify(playerCache).updatePlayerIfPresent(auth);
         verify(service).send(player, MessageKey.EMAIL_CHANGED_SUCCESS);
     }
 
     @Test
-    public void shouldNotBeCaseSensitiveWhenComparingEmails() {
+    void shouldNotBeCaseSensitiveWhenComparingEmails() {
         // given
         String newEmail = "newmail@example.com";
         given(player.getName()).willReturn("Debra");
@@ -119,12 +116,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource).updateEmail(auth);
-        verify(playerCache).updatePlayer(auth);
+        verify(playerCache).updatePlayerIfPresent(auth);
         verify(service).send(player, MessageKey.EMAIL_CHANGED_SUCCESS);
     }
 
     @Test
-    public void shouldShowErrorIfSaveFails() {
+    void shouldShowErrorIfSaveFails() {
         // given
         String newEmail = "new@mail.tld";
         given(player.getName()).willReturn("Bobby");
@@ -143,12 +140,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource).updateEmail(auth);
-        verify(playerCache, never()).updatePlayer(auth);
+        verify(playerCache, never()).updatePlayerIfPresent(auth);
         verify(service).send(player, MessageKey.ERROR);
     }
 
     @Test
-    public void shouldShowAddEmailUsage() {
+    void shouldShowAddEmailUsage() {
         // given
         given(player.getName()).willReturn("Bobby");
         given(playerCache.isAuthenticated("bobby")).willReturn(true);
@@ -160,12 +157,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.USAGE_ADD_EMAIL);
     }
 
     @Test
-    public void shouldRejectInvalidNewMail() {
+    void shouldRejectInvalidNewMail() {
         // given
         String newEmail = "bogus";
         given(player.getName()).willReturn("Bobby");
@@ -179,12 +176,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.INVALID_NEW_EMAIL);
     }
 
     @Test
-    public void shouldRejectInvalidOldEmail() {
+    void shouldRejectInvalidOldEmail() {
         // given
         String newEmail = "new@mail.tld";
         given(player.getName()).willReturn("Bobby");
@@ -198,12 +195,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.INVALID_OLD_EMAIL);
     }
 
     @Test
-    public void shouldRejectAlreadyUsedEmail() {
+    void shouldRejectAlreadyUsedEmail() {
         // given
         String newEmail = "new@example.com";
         given(player.getName()).willReturn("Username");
@@ -218,12 +215,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.EMAIL_ALREADY_USED_ERROR);
     }
 
     @Test
-    public void shouldSendLoginMessage() {
+    void shouldSendLoginMessage() {
         // given
         given(player.getName()).willReturn("Bobby");
         given(playerCache.isAuthenticated("bobby")).willReturn(false);
@@ -234,12 +231,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.LOGIN_MESSAGE);
     }
 
     @Test
-    public void shouldShowRegistrationMessage() {
+    void shouldShowRegistrationMessage() {
         // given
         given(player.getName()).willReturn("Bobby");
         given(playerCache.isAuthenticated("bobby")).willReturn(false);
@@ -250,12 +247,12 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.REGISTER_MESSAGE);
     }
 
     @Test
-    public void shouldNotChangeOnCancelledEvent() {
+    void shouldNotChangeOnCancelledEvent() {
         // given
         String newEmail = "new@example.com";
         String oldEmail = "old@example.com";
@@ -274,7 +271,7 @@ public class AsyncChangeEmailTest {
 
         // then
         verify(dataSource, never()).updateEmail(any(PlayerAuth.class));
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
         verify(service).send(player, MessageKey.EMAIL_CHANGE_NOT_ALLOWED);
     }
 
@@ -285,5 +282,3 @@ public class AsyncChangeEmailTest {
     }
 
 }
-
-

@@ -5,18 +5,18 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.nullValue;
-import static org.hamcrest.MatcherAssert.assertThat;
 
 /**
  * Test for {@link ExpiringMap}.
  */
-public class ExpiringMapTest {
+class ExpiringMapTest {
 
     @Test
-    public void shouldAddAndRetrieveEntries() {
+    void shouldAddAndRetrieveEntries() {
         // given
         ExpiringMap<String, Double> map = new ExpiringMap<>(3, TimeUnit.MINUTES);
 
@@ -29,22 +29,24 @@ public class ExpiringMapTest {
     }
 
     @Test
-    public void shouldRemoveEntry() {
+    void shouldRemoveEntry() {
         // given
         ExpiringMap<String, Boolean> map = new ExpiringMap<>(1, TimeUnit.HOURS);
         map.put("hi", true);
         map.put("ha", false);
 
         // when
-        map.remove("ha");
+        Boolean removed = map.remove("ha");
 
         // then
+        assertThat(removed, equalTo(false));
+        assertThat(map.remove("ha"), nullValue());
         assertThat(map.get("ha"), nullValue());
         assertThat(map.get("hi"), equalTo(true));
     }
 
     @Test
-    public void shouldUpdateExpirationAndSupportNegativeValues() {
+    void shouldUpdateExpirationAndSupportNegativeValues() {
         // given
         ExpiringMap<Integer, Integer> map = new ExpiringMap<>(2, TimeUnit.DAYS);
         map.put(2, 4);
@@ -61,7 +63,7 @@ public class ExpiringMapTest {
     }
 
     @Test
-    public void shouldCleanUpExpiredEntries() throws InterruptedException {
+    void shouldCleanUpExpiredEntries() throws InterruptedException {
         // given
         ExpiringMap<Integer, Integer> map = new ExpiringMap<>(200, TimeUnit.MILLISECONDS);
         map.put(144, 12);
@@ -81,7 +83,7 @@ public class ExpiringMapTest {
     }
 
     @Test
-    public void shouldReturnIfIsEmpty() {
+    void shouldReturnIfIsEmpty() {
         // given
         ExpiringMap<String, String> map = new ExpiringMap<>(-8, TimeUnit.SECONDS);
 
@@ -93,4 +95,3 @@ public class ExpiringMapTest {
         assertThat(map.isEmpty(), equalTo(true));
     }
 }
-
