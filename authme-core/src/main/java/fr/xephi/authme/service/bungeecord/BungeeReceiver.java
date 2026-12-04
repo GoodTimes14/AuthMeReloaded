@@ -14,6 +14,7 @@ import fr.xephi.authme.service.BukkitService;
 import fr.xephi.authme.service.ProxyLoginRequestValidator;
 import fr.xephi.authme.settings.Settings;
 import fr.xephi.authme.settings.properties.HooksSettings;
+import fr.xephi.authme.settings.properties.PremiumSettings;
 import fr.xephi.authme.util.UuidUtils;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.messaging.Messenger;
@@ -43,6 +44,7 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
 
     private boolean isEnabled;
     private boolean sendPremiumNamesToProxy;
+    private boolean premiumEnabled;
     private String proxySharedSecret;
     private boolean channelRegistered;
 
@@ -65,6 +67,7 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
         this.proxySharedSecret = settings.getProperty(HooksSettings.PROXY_SHARED_SECRET);
         this.isEnabled = settings.getProperty(HooksSettings.BUNGEECORD);
         this.sendPremiumNamesToProxy = settings.getProperty(HooksSettings.SEND_PREMIUM_NAMES_TO_PROXY);
+        this.premiumEnabled = settings.getProperty(PremiumSettings.ENABLE_PREMIUM);
         final Messenger messenger = plugin.getServer().getMessenger();
         if (messenger == null) {
             return;
@@ -119,7 +122,10 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
             }
             final String proxyName = argument;
             bukkitService.runTaskAsynchronously(() -> {
-                List<String> premiumNames = dataSource.getPremiumUsernames();
+                // Always send the list, even when it is empty: an empty list is authoritative and
+                // lets the proxy replace a stale premium cache. With premium disabled, stored
+                // premium names must not reach the proxy, or it keeps verifying those players.
+                List<String> premiumNames = premiumEnabled ? dataSource.getPremiumUsernames() : List.of();
                 bukkitService.scheduleSyncTaskFromOptionallyAsyncTask(() -> {
                     // Re-fetch a carrier at send-time: the original player may have gone offline
                     // during the async DB query.
@@ -276,6 +282,7 @@ public class BungeeReceiver implements PluginMessageListener, SettingsDependent 
     private void completeProxyLogin(Player player) {
         // Player is already online: also drive the login directly in case processJoin
         // has already run past the proxy-session check and created a limbo player.
+        proxySessionManager.removeLoginRequest(player.getName());
         management.forceLoginFromProxy(player);
         logger.debug("Sending auto-login ACK for {0}", player.getName());
         bungeeSender.sendAuthMeBungeecordMessage(player, MessageType.PERFORM_LOGIN_ACK);

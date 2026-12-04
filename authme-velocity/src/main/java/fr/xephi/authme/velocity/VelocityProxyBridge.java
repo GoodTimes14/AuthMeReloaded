@@ -11,6 +11,7 @@ import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.event.player.GameProfileRequestEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.player.configuration.PlayerEnterConfigurationEvent;
 import com.velocitypowered.api.event.player.configuration.PlayerEnteredConfigurationEvent;
 import com.velocitypowered.api.proxy.ConnectionRequestBuilder;
 import com.velocitypowered.api.proxy.Player;
@@ -94,7 +95,9 @@ final class VelocityProxyBridge {
         this.premiumVerificationManager =
             new VelocityPremiumVerificationManager(logger,
                 this::requiresPremiumVerification, this::isPendingPremiumVerification,
-                () -> this.configuration.keepOfflineUuidCompatibility());
+                this::clearPendingPremiumVerification,
+                () -> this.configuration.keepOfflineUuidCompatibility(),
+                name -> proxyServer.getPlayer(name).isPresent());
         this.cacheFile = dataDirectory != null ? dataDirectory.resolve("premium_names.cache") : null;
         if (cacheFile != null) {
             loadPremiumNamesCache();
@@ -320,59 +323,108 @@ final class VelocityProxyBridge {
             premiumVerificationManager.clearVerifiedPremium(parsedMessage.playerName());
             logger.debug("Pending premium verification started for '{}'", parsedMessage.playerName());
         } else if (PREMIUM_LIST_MESSAGE.equals(parsedMessage.typeId())) {
-            if (!configuration.loadPremiumListFromBackend()) {
-                logger.debug("Ignored premium list from backend because premium.loadListFromBackend is disabled");
-                return;
-            }
-            long generation = premiumListGeneration.incrementAndGet();
-            premiumListSyncs.clear();
-            mergePremiumNames(parsedMessage.playerName(), generation);
-            removeNamesMissingFromGeneration(generation);
-            logger.info("Premium list merged from backend: {} premium player(s) cached", premiumUsernames.size());
-            savePremiumNamesAsync();
+            handlePremiumList(parsedMessage.playerName());
         } else if (PREMIUM_LIST_CHUNK_MESSAGE.equals(parsedMessage.typeId())) {
-            if (!configuration.loadPremiumListFromBackend()) {
-                logger.debug("Ignored premium list chunk from backend because premium.loadListFromBackend is disabled");
-                return;
-            }
-            String[] parts = parsedMessage.playerName().split(":", 3);
-            if (parts.length < 3) {
-                logger.warn("Malformed premium.list.chunk payload: {}", parsedMessage.playerName());
-                return;
-            }
-            int sequence;
-            try {
-                sequence = Integer.parseInt(parts[0]);
-            } catch (NumberFormatException e) {
-                logger.warn("Malformed premium.list.chunk sequence: {}", parts[0]);
-                return;
-            }
-            PremiumListSync sync = premiumListSyncs.get(serverName);
-            if (sequence == 0) {
-                sync = new PremiumListSync(premiumListGeneration.incrementAndGet(), 0);
-                premiumListSyncs.put(serverName, sync);
-            }
-            if (sync == null || sequence != sync.nextSequence()) {
-                premiumListSyncs.remove(serverName);
-                logger.warn("Ignored out-of-order premium.list.chunk sequence {} from backend '{}'",
-                    sequence, serverName);
-                return;
-            }
-            if (sync.generation() != premiumListGeneration.get()) {
-                premiumListSyncs.remove(serverName);
-                return;
-            }
-            mergePremiumNames(parts[2], sync.generation());
-            if ("1".equals(parts[1])) {
-                premiumListSyncs.remove(serverName);
-                removeNamesMissingFromGeneration(sync.generation());
-                logger.info("Premium list chunks merged from backend: {} premium player(s) cached",
-                    premiumUsernames.size());
-                savePremiumNamesAsync();
-            } else {
-                premiumListSyncs.put(serverName,
-                    new PremiumListSync(sync.generation(), sync.nextSequence() + 1));
-            }
+            handlePremiumListChunk(serverName, parsedMessage.playerName());
+        }
+    }
+
+    private synchronized void handlePremiumList(String csv) {
+        if (!configuration.loadPremiumListFromBackend()) {
+            logger.debug("Ignored premium list from backend because premium.loadListFromBackend is disabled");
+            return;
+        }
+        long generation = premiumListGeneration.incrementAndGet();
+        premiumListSyncs.clear();
+        mergePremiumNames(csv, generation);
+        removeNamesMissingFromGeneration(generation);
+        logger.info("Premium list merged from backend: {} premium player(s) cached", premiumUsernames.size());
+        savePremiumNamesAsync();
+    }
+
+    private synchronized void handlePremiumListChunk(String serverName, String payload) {
+        if (!configuration.loadPremiumListFromBackend()) {
+            logger.debug("Ignored premium list chunk from backend because premium.loadListFromBackend is disabled");
+            return;
+        }
+        String[] parts = payload.split(":", 3);
+        if (parts.length < 3) {
+            logger.warn("Malformed premium.list.chunk payload: {}", payload);
+            return;
+        }
+        int sequence;
+        try {
+            sequence = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException e) {
+            logger.warn("Malformed premium.list.chunk sequence: {}", parts[0]);
+            return;
+        }
+        PremiumListSync sync = premiumListSyncs.get(serverName);
+        if (sequence == 0) {
+            sync = new PremiumListSync(premiumListGeneration.incrementAndGet(), 0);
+            premiumListSyncs.put(serverName, sync);
+        }
+        if (sync == null || sequence != sync.nextSequence()) {
+            premiumListSyncs.remove(serverName);
+            logger.warn("Ignored out-of-order premium.list.chunk sequence {} from backend '{}'",
+                sequence, serverName);
+            return;
+        }
+        if (sync.generation() != premiumListGeneration.get()) {
+            premiumListSyncs.remove(serverName);
+            return;
+        }
+        mergePremiumNames(parts[2], sync.generation());
+        if ("1".equals(parts[1])) {
+            premiumListSyncs.remove(serverName);
+            removeNamesMissingFromGeneration(sync.generation());
+            logger.info("Premium list chunks merged from backend: {} premium player(s) cached",
+                premiumUsernames.size());
+            savePremiumNamesAsync();
+        } else {
+            premiumListSyncs.put(serverName,
+                new PremiumListSync(sync.generation(), sync.nextSequence() + 1));
+        }
+    }
+
+    /**
+     * Sends the auto-login {@code perform.login} as soon as an already-authenticated player is about to enter
+     * the configuration phase during a server switch, before the backend decides whether to show its blocking
+     * pre-join login dialog. The regular {@link #onServerConnected(ServerConnectedEvent)} path fires only after
+     * the configuration phase completes — too late to suppress that dialog.
+     * <p>
+     * During a switch the player is in the "null window" (neither the old nor the new server is set as the
+     * current one), so {@link PlayerEnteredConfigurationEvent} cannot reach the target backend. This event
+     * fires earlier with the in-flight target connection.
+     * <p>
+     * This is sent to all servers (not just auth servers) so that a non-auth server running AuthMe
+     * also receives the auto-login signal early enough to suppress its login dialog.
+     */
+    void onPlayerEnterConfiguration(PlayerEnterConfigurationEvent event) {
+        if (!configuration.autoLoginEnabled()) {
+            return;
+        }
+        ServerConnection server = event.server();
+        if (server == null) {
+            return;
+        }
+
+        String normalizedName = normalizeName(event.player().getUsername());
+        UUID verifiedPremiumUuid = premiumVerificationManager.getVerifiedPremiumUuid(normalizedName);
+        boolean isPremiumJoin = verifiedPremiumUuid != null;
+        if (!authenticationStore.isAuthenticated(normalizedName) && !isPremiumJoin) {
+            return;
+        }
+
+        boolean sent = server.sendPluginMessage(
+            AUTHME_CHANNEL, createPerformLoginMessage(normalizedName, verifiedPremiumUuid));
+        if (sent) {
+            logger.info("Sent config-phase auto-login to server '{}' for player {} (verifiedPremiumUuid={})",
+                server.getServer().getServerInfo().getName(), normalizedName, verifiedPremiumUuid);
+            initiatePendingLogin(normalizedName);
+        } else {
+            logger.debug("Config-phase auto-login send to '{}' for {} returned false; onServerConnected will retry",
+                server.getServer().getServerInfo().getName(), normalizedName);
         }
     }
 
@@ -484,12 +536,12 @@ final class VelocityProxyBridge {
         if (authenticationStore.isAuthenticated(player)) {
             return;
         }
-        if (configuration.isAuthServer(event.getOriginalServer())) {
+        Optional<RegisteredServer> target = event.getResult().getServer();
+        if (target.isEmpty() || configuration.isAuthServer(target.get())) {
             return;
         }
 
-        String targetName = event.getResult().getServer()
-            .map(s -> s.getServerInfo().getName()).orElse("unknown");
+        String targetName = target.get().getServerInfo().getName();
         logger.debug("Blocking unauthenticated player {} from switching to server '{}'",
             player.getUsername(), targetName);
 
@@ -541,6 +593,11 @@ final class VelocityProxyBridge {
 
     void onDisconnect(DisconnectEvent event) {
         String normalizedName = normalizeName(event.getPlayer().getUsername());
+        Optional<Player> connectedPlayer = proxyServer.getPlayer(event.getPlayer().getUsername());
+        if (connectedPlayer.isPresent() && connectedPlayer.get() != event.getPlayer()) {
+            logger.debug("Keeping auth state for {}: a duplicate connection was closed", normalizedName);
+            return;
+        }
         if (pendingAutoLogins.containsKey(normalizedName)) {
             logger.debug("Cancelling pending auto-login for {} (player disconnected)", normalizedName);
         }
@@ -626,18 +683,18 @@ final class VelocityProxyBridge {
     }
 
     private void initiatePendingLogin(String normalizedName) {
-        pendingAutoLogins.put(normalizedName, new AtomicInteger(0));
-        scheduleRetry(normalizedName);
+        AtomicInteger attempts = new AtomicInteger(0);
+        pendingAutoLogins.put(normalizedName, attempts);
+        scheduleRetry(normalizedName, attempts);
     }
 
     private void cancelPendingLogin(String normalizedName) {
         pendingAutoLogins.remove(normalizedName);
     }
 
-    private void scheduleRetry(String normalizedName) {
+    private void scheduleRetry(String normalizedName, AtomicInteger attempts) {
         retryScheduler.schedule(() -> {
-            AtomicInteger attempts = pendingAutoLogins.get(normalizedName);
-            if (attempts == null) {
+            if (pendingAutoLogins.get(normalizedName) != attempts) {
                 return;
             }
             Optional<Player> playerOpt = proxyServer.getPlayer(normalizedName);
@@ -649,7 +706,7 @@ final class VelocityProxyBridge {
             Optional<ServerConnection> serverOpt = playerOpt.get().getCurrentServer();
             if (serverOpt.isEmpty()) {
                 logger.debug("Auto-login retry for {} deferred: no active server connection yet", normalizedName);
-                scheduleRetry(normalizedName);
+                scheduleRetry(normalizedName, attempts);
                 return;
             }
             int current = attempts.getAndIncrement();
@@ -666,7 +723,7 @@ final class VelocityProxyBridge {
             serverOpt.get().sendPluginMessage(AUTHME_CHANNEL,
                 createPerformLoginMessage(normalizedName, verifiedPremiumUuid));
 
-            scheduleRetry(normalizedName);
+            scheduleRetry(normalizedName, attempts);
         }, 1, TimeUnit.SECONDS);
     }
 

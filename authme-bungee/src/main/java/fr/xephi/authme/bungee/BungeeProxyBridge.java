@@ -6,7 +6,8 @@ import com.google.common.io.ByteStreams;
 import fr.xephi.authme.bungee.events.AuthMeBungeeLoginEvent;
 import fr.xephi.authme.bungee.events.AuthMeBungeeLogoutEvent;
 import fr.xephi.authme.bungee.premium.BungeePremiumOnlineModeHandler;
-import fr.xephi.authme.bungee.premium.BungeePremiumVerificationManager;
+import fr.xephi.authme.bungee.premium.PremiumVerificationManager;
+import fr.xephi.authme.bungee.premium.PremiumVerificationManagers;
 import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.ProxyServer;
@@ -15,7 +16,7 @@ import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
-import net.md_5.bungee.api.event.PlayerHandshakeEvent;
+import net.md_5.bungee.api.event.PreLoginEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
 import net.md_5.bungee.api.event.ServerConnectEvent;
 import net.md_5.bungee.api.event.ServerSwitchEvent;
@@ -73,7 +74,7 @@ public final class BungeeProxyBridge implements Listener {
     // Players with a pending premium verification (ran /premium but not yet confirmed via reconnect)
     private volatile Set<String> pendingPremiumUsernames = ConcurrentHashMap.newKeySet();
     private final BungeePremiumOnlineModeHandler premiumOnlineModeHandler;
-    private final BungeePremiumVerificationManager premiumVerificationManager;
+    private final PremiumVerificationManager premiumVerificationManager;
     private final ScheduledExecutorService retryScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "authme-bungee-retry");
         t.setDaemon(true);
@@ -89,7 +90,7 @@ public final class BungeeProxyBridge implements Listener {
         this.authenticationStore = authenticationStore;
         this.premiumOnlineModeHandler = new BungeePremiumOnlineModeHandler(this::requiresPremiumVerification);
         this.premiumVerificationManager =
-            new BungeePremiumVerificationManager(proxyServer, logger,
+            PremiumVerificationManagers.create(proxyServer, logger,
                 this::requiresPremiumVerification, this::isPendingPremiumVerification,
                 this::clearPendingPremiumVerification,
                 () -> this.configuration.keepOfflineUuidCompatibility());
@@ -181,8 +182,10 @@ public final class BungeeProxyBridge implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
-    public void onPlayerHandshake(PlayerHandshakeEvent event) {
+    public void onPreLogin(PreLoginEvent event) {
         if (!configuration.keepOfflineUuidCompatibility()) {
+            // PlayerHandshakeEvent runs before LOGIN_START, so the connection name is still null there.
+            // PreLoginEvent runs after LOGIN_START and before Bungee chooses the encryption path.
             premiumOnlineModeHandler.enableOnlineModeIfRequired(event.getConnection());
         }
     }
@@ -249,6 +252,7 @@ public final class BungeeProxyBridge implements Listener {
             event.setCancelled(true);
             return;
         }
+        event.setCancelled(true);
 
         ParsedPluginMessage parsedMessage = parsePluginMessage(event.getData());
         if (parsedMessage.typeId() == null || parsedMessage.playerName() == null) {
@@ -306,60 +310,68 @@ public final class BungeeProxyBridge implements Listener {
             premiumVerificationManager.clearVerifiedPremium(parsedMessage.playerName());
             logger.fine(() -> "Pending premium verification started for '" + parsedMessage.playerName() + "'");
         } else if (PREMIUM_LIST_MESSAGE.equals(parsedMessage.typeId())) {
-            if (!configuration.loadPremiumListFromBackend()) {
-                logger.fine("Ignored premium list from backend because premium.loadListFromBackend is disabled");
-                return;
-            }
-            long generation = premiumListGeneration.incrementAndGet();
-            premiumListSyncs.clear();
-            mergePremiumNames(parsedMessage.playerName(), generation);
-            removeNamesMissingFromGeneration(generation);
-            logger.info("Premium list merged from backend: " + premiumUsernames.size() + " premium player(s) cached");
-            savePremiumNamesAsync();
+            handlePremiumList(parsedMessage.playerName());
         } else if (PREMIUM_LIST_CHUNK_MESSAGE.equals(parsedMessage.typeId())) {
-            if (!configuration.loadPremiumListFromBackend()) {
-                logger.fine("Ignored premium list chunk from backend because premium.loadListFromBackend is disabled");
-                return;
-            }
-            String[] parts = parsedMessage.playerName().split(":", 3);
-            if (parts.length < 3) {
-                logger.warning("Malformed premium.list.chunk payload: " + parsedMessage.playerName());
-                return;
-            }
-            int sequence;
-            try {
-                sequence = Integer.parseInt(parts[0]);
-            } catch (NumberFormatException e) {
-                logger.warning("Malformed premium.list.chunk sequence: " + parts[0]);
-                return;
-            }
-            String sourceServer = server.getInfo().getName();
-            PremiumListSync sync = premiumListSyncs.get(sourceServer);
-            if (sequence == 0) {
-                sync = new PremiumListSync(premiumListGeneration.incrementAndGet(), 0);
-                premiumListSyncs.put(sourceServer, sync);
-            }
-            if (sync == null || sequence != sync.nextSequence()) {
-                premiumListSyncs.remove(sourceServer);
-                logger.warning("Ignored out-of-order premium.list.chunk sequence " + sequence
-                    + " from backend '" + sourceServer + "'");
-                return;
-            }
-            if (sync.generation() != premiumListGeneration.get()) {
-                premiumListSyncs.remove(sourceServer);
-                return;
-            }
-            mergePremiumNames(parts[2], sync.generation());
-            if ("1".equals(parts[1])) {
-                premiumListSyncs.remove(sourceServer);
-                removeNamesMissingFromGeneration(sync.generation());
-                logger.info("Premium list chunks merged from backend: " + premiumUsernames.size()
-                    + " premium player(s) cached");
-                savePremiumNamesAsync();
-            } else {
-                premiumListSyncs.put(sourceServer,
-                    new PremiumListSync(sync.generation(), sync.nextSequence() + 1));
-            }
+            handlePremiumListChunk(server, parsedMessage.playerName());
+        }
+    }
+
+    private synchronized void handlePremiumList(String csv) {
+        if (!configuration.loadPremiumListFromBackend()) {
+            logger.fine("Ignored premium list from backend because premium.loadListFromBackend is disabled");
+            return;
+        }
+        long generation = premiumListGeneration.incrementAndGet();
+        premiumListSyncs.clear();
+        mergePremiumNames(csv, generation);
+        removeNamesMissingFromGeneration(generation);
+        logger.info("Premium list merged from backend: " + premiumUsernames.size() + " premium player(s) cached");
+        savePremiumNamesAsync();
+    }
+
+    private synchronized void handlePremiumListChunk(Server server, String payload) {
+        if (!configuration.loadPremiumListFromBackend()) {
+            logger.fine("Ignored premium list chunk from backend because premium.loadListFromBackend is disabled");
+            return;
+        }
+        String[] parts = payload.split(":", 3);
+        if (parts.length < 3) {
+            logger.warning("Malformed premium.list.chunk payload: " + payload);
+            return;
+        }
+        int sequence;
+        try {
+            sequence = Integer.parseInt(parts[0]);
+        } catch (NumberFormatException e) {
+            logger.warning("Malformed premium.list.chunk sequence: " + parts[0]);
+            return;
+        }
+        String sourceServer = server.getInfo().getName();
+        PremiumListSync sync = premiumListSyncs.get(sourceServer);
+        if (sequence == 0) {
+            sync = new PremiumListSync(premiumListGeneration.incrementAndGet(), 0);
+            premiumListSyncs.put(sourceServer, sync);
+        }
+        if (sync == null || sequence != sync.nextSequence()) {
+            premiumListSyncs.remove(sourceServer);
+            logger.warning("Ignored out-of-order premium.list.chunk sequence " + sequence
+                + " from backend '" + sourceServer + "'");
+            return;
+        }
+        if (sync.generation() != premiumListGeneration.get()) {
+            premiumListSyncs.remove(sourceServer);
+            return;
+        }
+        mergePremiumNames(parts[2], sync.generation());
+        if ("1".equals(parts[1])) {
+            premiumListSyncs.remove(sourceServer);
+            removeNamesMissingFromGeneration(sync.generation());
+            logger.info("Premium list chunks merged from backend: " + premiumUsernames.size()
+                + " premium player(s) cached");
+            savePremiumNamesAsync();
+        } else {
+            premiumListSyncs.put(sourceServer,
+                new PremiumListSync(sync.generation(), sync.nextSequence() + 1));
         }
     }
 

@@ -9,27 +9,27 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 
 /**
  * Test for {@link LogFilterHelper}.
  */
-public class LogFilterHelperTest {
+class LogFilterHelperTest {
 
     private static final List<CommandDescription> ALL_COMMANDS = new CommandInitializer().getCommands();
 
     /**
      * Checks that {@link LogFilterHelper#COMMANDS_TO_SKIP} contains the entries we expect
-     * (commands with password argument).
+     * (commands with password or one-time code argument).
      */
     @Test
-    public void shouldBlacklistAllSensitiveCommands() {
+    void shouldBlacklistAllSensitiveCommands() {
         // given
         List<CommandDescription> sensitiveCommands = Arrays.asList(
             getCommand("register"), getCommand("login"), getCommand("changepassword"), getCommand("unregister"),
             getCommand("authme", "register"), getCommand("authme", "changepassword"),
-            getCommand("email", "setpassword")
+            getCommand("email", "setpassword"), getCommand("email", "code"), getCommand("totp", "code")
         );
         // Build array with entries like "/register ", "/authme cp ", "/authme changepass "
         String[] expectedEntries = sensitiveCommands.stream()
@@ -87,4 +87,3 @@ public class LogFilterHelperTest {
             .collect(Collectors.toList());
     }
 }
-

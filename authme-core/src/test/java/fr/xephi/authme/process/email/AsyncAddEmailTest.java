@@ -1,9 +1,5 @@
 package fr.xephi.authme.process.email;
 
-import org.mockito.quality.Strictness;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.junit.jupiter.api.extension.ExtendWith;
 import fr.xephi.authme.TestHelper;
 import fr.xephi.authme.data.auth.PlayerAuth;
 import fr.xephi.authme.data.auth.PlayerCache;
@@ -19,8 +15,11 @@ import fr.xephi.authme.service.bungeecord.BungeeSender;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
 import java.util.function.Function;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -36,8 +35,7 @@ import static org.mockito.Mockito.verify;
  * Test for {@link AsyncAddEmail}.
  */
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.WARN)
-public class AsyncAddEmailTest {
+class AsyncAddEmailTest {
 
     @InjectMocks
     private AsyncAddEmail asyncAddEmail;
@@ -70,12 +68,12 @@ public class AsyncAddEmailTest {
     private PendingEmailVerificationCache pendingEmailVerificationCache;
 
     @BeforeAll
-    public static void setUp() {
+    static void setUp() {
         TestHelper.setupLogger();
     }
 
     @Test
-    public void shouldAddEmail() {
+    void shouldAddEmail() {
         // given
         String email = "my.mail@example.org";
         given(player.getName()).willReturn("testEr");
@@ -97,11 +95,11 @@ public class AsyncAddEmailTest {
         verify(dataSource).updateEmail(auth);
         verify(service).send(player, MessageKey.EMAIL_ADDED_SUCCESS);
         verify(auth).setEmail(email);
-        verify(playerCache).updatePlayer(auth);
+        verify(playerCache).updatePlayerIfPresent(auth);
     }
 
     @Test
-    public void shouldSendConfirmationCodeWhenEmailIsConfigured() {
+    void shouldSendConfirmationCodeWhenEmailIsConfigured() {
         // given
         String email = "my.mail@example.org";
         given(player.getName()).willReturn("testEr");
@@ -126,7 +124,7 @@ public class AsyncAddEmailTest {
     }
 
     @Test
-    public void shouldReturnErrorWhenMailCannotBeSaved() {
+    void shouldReturnErrorWhenMailCannotBeSaved() {
         // given
         String email = "my.mail@example.org";
         given(player.getName()).willReturn("testEr");
@@ -150,7 +148,7 @@ public class AsyncAddEmailTest {
     }
 
     @Test
-    public void shouldNotAddMailIfPlayerAlreadyHasEmail() {
+    void shouldNotAddMailIfPlayerAlreadyHasEmail() {
         // given
         given(player.getName()).willReturn("my_Player");
         given(playerCache.isAuthenticated("my_player")).willReturn(true);
@@ -163,11 +161,11 @@ public class AsyncAddEmailTest {
 
         // then
         verify(service).send(player, MessageKey.USAGE_CHANGE_EMAIL);
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
     }
 
     @Test
-    public void shouldNotAddMailIfItIsInvalid() {
+    void shouldNotAddMailIfItIsInvalid() {
         // given
         String email = "invalid_mail";
         given(player.getName()).willReturn("my_Player");
@@ -182,11 +180,11 @@ public class AsyncAddEmailTest {
 
         // then
         verify(service).send(player, MessageKey.INVALID_EMAIL);
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
     }
 
     @Test
-    public void shouldNotAddMailIfAlreadyUsed() {
+    void shouldNotAddMailIfAlreadyUsed() {
         // given
         String email = "player@mail.tld";
         given(player.getName()).willReturn("TestName");
@@ -202,11 +200,11 @@ public class AsyncAddEmailTest {
 
         // then
         verify(service).send(player, MessageKey.EMAIL_ALREADY_USED_ERROR);
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
     }
 
     @Test
-    public void shouldShowLoginMessage() {
+    void shouldShowLoginMessage() {
         // given
         given(player.getName()).willReturn("Username12");
         given(playerCache.isAuthenticated("username12")).willReturn(false);
@@ -217,11 +215,11 @@ public class AsyncAddEmailTest {
 
         // then
         verify(service).send(player, MessageKey.LOGIN_MESSAGE);
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
     }
 
     @Test
-    public void shouldShowRegisterMessage() {
+    void shouldShowRegisterMessage() {
         // given
         given(player.getName()).willReturn("user");
         given(playerCache.isAuthenticated("user")).willReturn(false);
@@ -232,11 +230,11 @@ public class AsyncAddEmailTest {
 
         // then
         verify(service).send(player, MessageKey.REGISTER_MESSAGE);
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
     }
 
     @Test
-    public void shouldNotAddOnCancelledEvent() {
+    void shouldNotAddOnCancelledEvent() {
         // given
         String email = "player@mail.tld";
         given(player.getName()).willReturn("TestName");
@@ -255,9 +253,7 @@ public class AsyncAddEmailTest {
 
         // then
         verify(service).send(player, MessageKey.EMAIL_ADD_NOT_ALLOWED);
-        verify(playerCache, never()).updatePlayer(any(PlayerAuth.class));
+        verify(playerCache, never()).updatePlayerIfPresent(any(PlayerAuth.class));
     }
 
 }
-
-

@@ -1,9 +1,5 @@
 package fr.xephi.authme.process.changepassword;
 
-import org.mockito.quality.Strictness;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.junit.jupiter.api.extension.ExtendWith;
 import fr.xephi.authme.TestHelper;
 import fr.xephi.authme.data.auth.PlayerCache;
 import fr.xephi.authme.datasource.DataSource;
@@ -13,22 +9,25 @@ import fr.xephi.authme.security.crypts.HashedPassword;
 import fr.xephi.authme.service.CommonService;
 import fr.xephi.authme.service.bungeecord.BungeeSender;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.only;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Test for {@link AsyncChangePassword}.
  */
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.WARN)
-public class AsyncChangePasswordTest {
+class AsyncChangePasswordTest {
 
     @InjectMocks
     private AsyncChangePassword asyncChangePassword;
@@ -45,12 +44,12 @@ public class AsyncChangePasswordTest {
     private BungeeSender bungeeSender;
 
     @BeforeEach
-    public void setUpLogger() {
+    void setUpLogger() {
         TestHelper.setupLogger();
     }
 
     @Test
-    public void shouldRejectCommandForUnknownUser() {
+    void shouldRejectCommandForUnknownUser() {
         // given
         CommandSender sender = mock(CommandSender.class);
         String player = "player";
@@ -67,7 +66,21 @@ public class AsyncChangePasswordTest {
     }
 
     @Test
-    public void shouldUpdatePasswordOfLoggedInUser() {
+    void shouldDoNothingIfPlayerIsNoLongerLoggedIn() {
+        // given
+        Player player = mock(Player.class);
+        given(player.getName()).willReturn("Bobby");
+        given(playerCache.getAuth("bobby")).willReturn(null);
+
+        // when
+        asyncChangePassword.changePassword(player, "old", "new");
+
+        // then
+        verifyNoInteractions(passwordSecurity, dataSource, commonService);
+    }
+
+    @Test
+    void shouldUpdatePasswordOfLoggedInUser() {
         // given
         CommandSender sender = mock(CommandSender.class);
         String player = "my_user12";
@@ -88,7 +101,7 @@ public class AsyncChangePasswordTest {
     }
 
     @Test
-    public void shouldUpdatePasswordOfOfflineUser() {
+    void shouldUpdatePasswordOfOfflineUser() {
         // given
         CommandSender sender = mock(CommandSender.class);
         String player = "my_user12";
@@ -110,7 +123,7 @@ public class AsyncChangePasswordTest {
     }
 
     @Test
-    public void shouldReportWhenSaveFailed() {
+    void shouldReportWhenSaveFailed() {
         // given
         CommandSender sender = mock(CommandSender.class);
         String player = "my_user12";
@@ -131,5 +144,3 @@ public class AsyncChangePasswordTest {
     }
 
 }
-
-
