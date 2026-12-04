@@ -48,6 +48,7 @@ import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -820,6 +821,70 @@ class VelocityProxyBridgeTest {
     }
 
     @Test
+    void shouldNotQueryDirectDatabaseWhenVelocityPreLoginIsAlreadyDenied() {
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+        PreLoginEvent event = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        PreLoginEvent.PreLoginComponentResult banned =
+            PreLoginEvent.PreLoginComponentResult.denied(Component.text("Banned"));
+        event.setResult(banned);
+
+        bridge.onPreLogin(event).join();
+
+        verify(premiumDatabase, never()).lookup("alice");
+        assertEquals(banned, event.getResult());
+    }
+
+    @Test
+    void shouldLetPendingPremiumPlayerFallBackToPasswordAfterFailedDirectDatabaseVerification() {
+        given(premiumDatabase.lookup("alice"))
+            .willReturn(CompletableFuture.completedFuture(PremiumStatus.PENDING_PREMIUM));
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+
+        PreLoginEvent first = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(first).join();
+        // Velocity fires no event when the forced online-mode login fails; the player simply reconnects
+        PreLoginEvent second = new PreLoginEvent(mock(InboundConnection.class), "Alice", null);
+        bridge.onPreLogin(second).join();
+
+        String forceOnlineMode = PreLoginEvent.PreLoginComponentResult.forceOnlineMode().toString();
+        assertEquals(forceOnlineMode, first.getResult().toString());
+        assertTrue(second.getResult().isAllowed());
+        assertNotEquals(forceOnlineMode, second.getResult().toString());
+    }
+
+    @Test
+    void shouldKeepDirectDatabaseStatusOfConnectedPlayerForLoginEventAcrossReload() {
+        given(premiumDatabase.lookup("alice"))
+            .willReturn(CompletableFuture.completedFuture(PremiumStatus.PREMIUM));
+        givenLoginMessageFromAuthServer();
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+        bridge.onPreLogin(new PreLoginEvent(mock(InboundConnection.class), "Alice", null)).join();
+        bridge.reload(createDatabaseConfiguration());
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        ArgumentCaptor<AuthMeVelocityLoginEvent> eventCaptor = ArgumentCaptor.forClass(AuthMeVelocityLoginEvent.class);
+        verify(eventManager).fireAndForget(eventCaptor.capture());
+        assertTrue(eventCaptor.getValue().isPremium());
+    }
+
+    @Test
+    void shouldNotReportUnresolvedDirectDatabaseStatusAsPremiumInLoginEvent() {
+        givenLoginMessageFromAuthServer();
+
+        VelocityProxyBridge bridge = new VelocityProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new VelocityAuthenticationStore(), null, premiumDatabase);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        ArgumentCaptor<AuthMeVelocityLoginEvent> eventCaptor = ArgumentCaptor.forClass(AuthMeVelocityLoginEvent.class);
+        verify(eventManager).fireAndForget(eventCaptor.capture());
+        assertFalse(eventCaptor.getValue().isPremium());
+    }
+
+    @Test
     void shouldDeduplicateChunksAndPreserveNamesLoadedFromCache() throws IOException {
         Files.writeString(tempDirectory.resolve("premium_names.cache"), "Alice\n");
         given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
@@ -980,6 +1045,18 @@ class VelocityProxyBridgeTest {
             "Authentication required.", true, false, "", true,
             Set.of("/login", "/register", "/l", "/reg", "/email", "/captcha", "/2fa", "/totp", "/log"),
             true, "", "test-secret", false, loadPremiumListFromBackend);
+    }
+
+    private void givenLoginMessageFromAuthServer() {
+        given(pluginMessageEvent.getResult()).willReturn(PluginMessageEvent.ForwardResult.forward());
+        given(pluginMessageEvent.getIdentifier()).willReturn(VelocityProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSource()).willReturn(sourceConnection);
+        given(pluginMessageEvent.getData()).willReturn(createAuthMePayload("login", "Alice"));
+        given(sourceConnection.getServer()).willReturn(authServer);
+        given(authServer.getServerInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+        given(proxyServer.getPlayer("alice")).willReturn(Optional.of(player));
+        given(proxyServer.getEventManager()).willReturn(eventManager);
     }
 
     private static VelocityProxyConfiguration createDatabaseConfiguration() {

@@ -171,7 +171,8 @@ public final class BungeeProxyBridge implements Listener {
             && configuration.loadPremiumListFromBackend()
             && !configuration.premiumDatabase().enabled();
         premiumDatabaseGeneration.incrementAndGet();
-        resolvedPremiumStatuses.clear();
+        // Keep the statuses of connected players: they only describe their already completed login
+        resolvedPremiumStatuses.keySet().removeIf(name -> proxyServer.getPlayer(name) == null);
         databasePreLoginHandoffs.clear();
         activeEarlyDatabaseLookups.clear();
         premiumDatabase.reload(configuration.premiumDatabase());
@@ -227,6 +228,10 @@ public final class BungeeProxyBridge implements Listener {
                 // PreLoginEvent runs after LOGIN_START and before Bungee chooses the encryption path.
                 premiumOnlineModeHandler.enableOnlineModeIfRequired(event.getConnection());
             }
+            return;
+        }
+        if (event.isCancelled()) {
+            // Another plugin already denied this connection: do not query the database or replace its reason
             return;
         }
 
@@ -320,6 +325,16 @@ public final class BungeeProxyBridge implements Listener {
             return status == null || status.requiresOnlineVerification();
         }
         return premiumUsernames.containsKey(normalizedName) || pendingPremiumUsernames.contains(normalizedName);
+    }
+
+    private boolean isPremiumForLoginEvent(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            // An unknown status is treated as premium for the handshake (fail closed), but must not be
+            // reported as premium to listeners of the login event
+            PremiumStatus status = resolvedPremiumStatuses.get(normalizedName);
+            return status != null && status.requiresOnlineVerification();
+        }
+        return requiresPremiumVerification(normalizedName);
     }
 
     private boolean isPendingPremiumVerification(String normalizedName) {
@@ -416,7 +431,7 @@ public final class BungeeProxyBridge implements Listener {
 
                 ProxiedPlayer player = proxyServer.getPlayer(playerName);
                 if (player != null) {
-                    boolean premium = requiresPremiumVerification(playerName);
+                    boolean premium = isPremiumForLoginEvent(playerName);
                     proxyServer.getPluginManager().callEvent(new AuthMeBungeeLoginEvent(player, premium));
                 }
 

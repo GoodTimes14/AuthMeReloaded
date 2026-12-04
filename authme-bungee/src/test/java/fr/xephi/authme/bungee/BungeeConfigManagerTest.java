@@ -83,6 +83,22 @@ premium:
     }
 
     @Test
+    void shouldIgnoreInvalidDirectPremiumDatabaseSettingsWhileDisabled() throws IOException {
+        Files.writeString(tempDirectory.resolve("config.yml"), """
+premium:
+  database:
+    enabled: false
+    port: 0
+    table: auth-me
+    poolSize: 0
+""");
+
+        var database = new BungeeConfigManager(tempDirectory).getConfiguration().premiumDatabase();
+
+        assertFalse(database.enabled());
+    }
+
+    @Test
     void shouldLoadDirectPremiumDatabaseSettings() throws IOException {
         Files.writeString(tempDirectory.resolve("config.yml"), """
 premium:

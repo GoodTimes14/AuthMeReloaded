@@ -200,8 +200,12 @@ final class VelocityProxyConfiguration {
     }
 
     private static PremiumDatabaseConfiguration readPremiumDatabaseConfiguration(SettingsManager settingsManager) {
+        if (!settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_ENABLED)) {
+            // Settings of a disabled lookup are never used: do not let them prevent the plugin from loading
+            return PremiumDatabaseConfiguration.disabled();
+        }
         return new PremiumDatabaseConfiguration(
-            settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_ENABLED),
+            true,
             settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_TYPE),
             settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_HOST),
             settingsManager.getProperty(VelocityConfigProperties.PREMIUM_DATABASE_PORT),

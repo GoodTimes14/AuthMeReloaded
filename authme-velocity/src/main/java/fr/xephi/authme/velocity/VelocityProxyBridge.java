@@ -169,7 +169,8 @@ final class VelocityProxyBridge {
             && configuration.loadPremiumListFromBackend()
             && !configuration.premiumDatabase().enabled();
         premiumDatabaseGeneration.incrementAndGet();
-        resolvedPremiumStatuses.clear();
+        // Keep the statuses of connected players: they only describe their already completed login
+        resolvedPremiumStatuses.keySet().removeIf(name -> proxyServer.getPlayer(name).isEmpty());
         premiumDatabase.reload(configuration.premiumDatabase());
         this.configuration = configuration;
         premiumDatabaseGeneration.incrementAndGet();
@@ -198,6 +199,16 @@ final class VelocityProxyBridge {
         return premiumUsernames.containsKey(normalizedName) || pendingPremiumUsernames.contains(normalizedName);
     }
 
+    private boolean isPremiumForLoginEvent(String normalizedName) {
+        if (configuration.premiumDatabase().enabled()) {
+            // An unknown status is treated as premium for the handshake (fail closed), but must not be
+            // reported as premium to listeners of the login event
+            PremiumStatus status = resolvedPremiumStatuses.get(normalizedName);
+            return status != null && status.requiresOnlineVerification();
+        }
+        return requiresPremiumVerification(normalizedName);
+    }
+
     private boolean isPendingPremiumVerification(String normalizedName) {
         if (configuration.premiumDatabase().enabled()) {
             return resolvedPremiumStatuses.get(normalizedName) == PremiumStatus.PENDING_PREMIUM;
@@ -207,10 +218,13 @@ final class VelocityProxyBridge {
 
     private void clearPendingPremiumVerification(String normalizedName) {
         if (configuration.premiumDatabase().enabled()) {
-            resolvedPremiumStatuses.remove(normalizedName);
+            // The proxy cannot remove the pending row from the read-only database. Resolve this login as
+            // cracked so the player can fall back to their password instead of being forced online again.
+            resolvedPremiumStatuses.computeIfPresent(normalizedName, (name, status) ->
+                status == PremiumStatus.PENDING_PREMIUM ? PremiumStatus.CRACKED : status);
             premiumVerificationManager.clearVerifiedPremium(normalizedName);
-            logger.warn("Cleared the resolved pending premium status for '{}' after a failed proxy-side premium"
-                + " handshake; the database will be queried again on reconnect", normalizedName);
+            logger.warn("Ignoring the pending premium enrollment of '{}' for this login after a failed proxy-side"
+                + " premium handshake", normalizedName);
             return;
         }
         if (pendingPremiumUsernames.remove(normalizedName)) {
@@ -322,7 +336,7 @@ final class VelocityProxyBridge {
                 logger.info("Player {} authenticated on auth server '{}'", parsedMessage.playerName(), serverName);
 
                 proxyServer.getPlayer(normalizedName).ifPresent(player -> {
-                    boolean premium = requiresPremiumVerification(normalizedName);
+                    boolean premium = isPremiumForLoginEvent(normalizedName);
                     AuthMeVelocityLoginEvent loginEvent = new AuthMeVelocityLoginEvent(player, premium);
 
                     proxyServer.getEventManager().fireAndForget(loginEvent);
@@ -568,6 +582,10 @@ final class VelocityProxyBridge {
     CompletableFuture<Void> onPreLogin(PreLoginEvent event) {
         if (!configuration.premiumDatabase().enabled()) {
             premiumVerificationManager.onPreLogin(event);
+            return CompletableFuture.completedFuture(null);
+        }
+        if (!event.getResult().isAllowed()) {
+            // Another plugin already denied this connection: do not query the database or replace its reason
             return CompletableFuture.completedFuture(null);
         }
 

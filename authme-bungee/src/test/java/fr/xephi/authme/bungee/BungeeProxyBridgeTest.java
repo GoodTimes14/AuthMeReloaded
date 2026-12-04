@@ -637,6 +637,51 @@ class BungeeProxyBridgeTest {
     }
 
     @Test
+    void shouldNotQueryDirectDatabaseWhenBungeePreLoginIsAlreadyCancelled() {
+        given(preLoginEvent.isCancelled()).willReturn(true);
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPreLogin(preLoginEvent);
+
+        verify(premiumDatabase, never()).lookup(any());
+        verify(preLoginEvent, never()).registerIntent(plugin);
+        verify(preLoginEvent, never()).setReason(any(TextComponent.class));
+    }
+
+    @Test
+    void shouldKeepDirectDatabaseStatusOfConnectedPlayerForLoginEventAcrossReload() {
+        given(preLoginEvent.getConnection()).willReturn(pendingConnection);
+        given(pendingConnection.getName()).willReturn("Alice");
+        given(premiumDatabase.lookup("alice"))
+            .willReturn(CompletableFuture.completedFuture(PremiumStatus.PREMIUM));
+        givenLoginMessageFromAuthServer();
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPreLogin(preLoginEvent);
+        bridge.reload(createDatabaseConfiguration());
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        ArgumentCaptor<AuthMeBungeeLoginEvent> eventCaptor = ArgumentCaptor.forClass(AuthMeBungeeLoginEvent.class);
+        verify(pluginManager).callEvent(eventCaptor.capture());
+        assertTrue(eventCaptor.getValue().isPremium());
+    }
+
+    @Test
+    void shouldNotReportUnresolvedDirectDatabaseStatusAsPremiumInLoginEvent() {
+        givenLoginMessageFromAuthServer();
+
+        BungeeProxyBridge bridge = new BungeeProxyBridge(proxyServer, logger, createDatabaseConfiguration(),
+            new BungeeAuthenticationStore(), null, plugin, premiumDatabase);
+        bridge.onPluginMessage(pluginMessageEvent);
+
+        ArgumentCaptor<AuthMeBungeeLoginEvent> eventCaptor = ArgumentCaptor.forClass(AuthMeBungeeLoginEvent.class);
+        verify(pluginManager).callEvent(eventCaptor.capture());
+        assertFalse(eventCaptor.getValue().isPremium());
+    }
+
+    @Test
     void shouldForceOnlineModeForPremiumHandshakeAfterChunkedPremiumListResync() {
         given(pluginMessageEvent.isCancelled()).willReturn(false);
         given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
@@ -812,6 +857,19 @@ class BungeeProxyBridgeTest {
         output.writeUTF("premium.list.chunk");
         output.writeUTF(seq + ":" + (last ? "1" : "0") + ":" + csv);
         return output.toByteArray();
+    }
+
+    private void givenLoginMessageFromAuthServer() {
+        given(pluginMessageEvent.isCancelled()).willReturn(false);
+        given(pluginMessageEvent.getTag()).willReturn(BungeeProxyBridge.AUTHME_CHANNEL);
+        given(pluginMessageEvent.getSender()).willReturn(sourceServer);
+        given(pluginMessageEvent.getData()).willReturn(createAuthMePayload("login", "Alice"));
+        given(sourceServer.getInfo()).willReturn(authServerInfo);
+        given(authServerInfo.getName()).willReturn("lobby");
+        given(proxyServer.getPlayer("alice")).willReturn(player);
+        given(player.getServer()).willReturn(currentServer);
+        given(currentServer.getInfo()).willReturn(authServerInfo);
+        stubEventsAllowed();
     }
 
     private void stubEventsAllowed() {
